@@ -1,38 +1,165 @@
+<div align="center">
+
+<img src="public/icon.svg" width="76" alt="">
+
 # AI Chat
 
-One private chat app for your own AI subscriptions. It runs on your computer, uses the Claude and ChatGPT plans you already pay for (through Claude Code and Codex), and can answer with live interfaces instead of plain text.
+**One private chat app for the AI subscriptions you already pay for,<br>with answers you can click, drag and use.**
 
-## Run
+![Node 22.13+](https://img.shields.io/badge/Node-22.13+-2563ff?style=flat-square) ![AI SDK 7](https://img.shields.io/badge/AI_SDK-7-2563ff?style=flat-square) ![React 19](https://img.shields.io/badge/React-19-2563ff?style=flat-square) ![TypeScript](https://img.shields.io/badge/TypeScript-5-2563ff?style=flat-square)
+
+[Quick start](#quick-start) · [What it does](#what-it-does) · [Connect your AI](#connect-your-ai) · [Privacy](#privacy-and-safety) · [Development](#development)
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.webp">
+  <img src="docs/images/home-light.webp" alt="The new chat page: a message box with example cards sliding out from under it">
+</picture>
+
+</div>
+
+<br>
+
+AI Chat runs on your own computer and talks to Claude and ChatGPT through the plans you already have, using their official command-line tools, so no API key is needed. Your chats stay in a file on your disk.
+
+When words are not the best answer, the model builds an interface instead: a chart, a comparison with sliders, a quiz, a trip plan, or a small tool it writes for you on the spot.
+
+## What it does
+
+### Answers you can use
+
+Ask about your numbers and get charts, not a paragraph about charts. The model picks from **49 ready-made components** and 52 smaller building blocks, and the interface appears while it is still being written.
+
+<img src="docs/images/data.webp" alt="Sales figures answered with key numbers and a line chart">
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/decide.webp" alt="Two job offers compared with sliders"><br><b>Weigh a decision.</b> Move the sliders and the ranking changes as you go.</td>
+<td width="50%"><img src="docs/images/learn.webp" alt="A step-by-step lesson about black holes"><br><b>Learn step by step.</b> Go through the stages, then take the quiz.</td>
+</tr>
+</table>
+
+### Tools written for you
+
+If nothing ready-made fits, the model writes its own React component. Open it at full size, read or copy the code, and save the good ones: every model can use them again by name.
+
+<img src="docs/images/build.webp" alt="A pomodoro timer written by the model, open in the side panel">
+
+### Several models, one question
+
+Ask up to three models at once, read the answers side by side, and continue from the one you like.
+
+<img src="docs/images/compare.webp" alt="Three models answering the same question next to each other">
+
+### Persian and right-to-left, done properly
+
+Direction, digits, charts and sliders all follow the language of the answer.
+
+<img src="docs/images/persian.webp" alt="A Persian answer with an adjustable travel budget">
+
+### On your phone too
+
+Open it from any device on your [Tailscale](https://tailscale.com) network.
+
+<img src="docs/images/phones.webp" alt="Three phone screens: a new chat, a decision tool and a Persian trip plan">
+
+### And everything you expect from a chat app
+
+| | |
+|---|---|
+| **Conversations** | Automatic names, search, pins, archive, temporary chats, export |
+| **Editing** | Edit any message, retry, switch between versions, branch into a new chat |
+| **Projects** | Group chats that share files and instructions |
+| **Files** | Paste or drop pictures and files exactly where the cursor is |
+| **Thinking** | Adjustable depth, with the model's reasoning in a block you can open |
+| **Text** | Code highlighting, formulas, diagrams, web search |
+| **Personal** | Memory, saved prompts, writing styles, your own instructions |
+| **Look** | Light and dark, any accent colour, fonts, sizes, spacing, backgrounds, motion |
+
+Answers keep going when you close the tab, and are there when you come back.
+
+<img src="docs/images/components.webp" alt="The component library, with live examples and a switch for each one">
+
+## Quick start
+
+You need [Node.js](https://nodejs.org) 22.13 or newer, and at least one of the connections below.
 
 ```bash
-npm install      # first time only
-npm run build    # after changing anything in src/
-npm start        # http://localhost:4850
+git clone https://github.com/mathofdynamic/AI-Chat.git
+cd AI-Chat
+npm install
+npm run build
+npm start
 ```
 
-Needs Node 22.13 or newer. Another port: `PORT=4860 npm start`. The app answers only this computer and your own Tailscale devices.
+Open **http://localhost:4850**.
 
-## Connections
+## Connect your AI
 
-| Service | How | Notes |
+| Service | What you need | How to connect |
 |---|---|---|
-| Claude | `claude auth login` once | Opus, Sonnet, Haiku, Fable |
-| ChatGPT | Settings > Models and sign-in > Sign in | Model list comes from Codex |
-| Gemini, Grok, OpenRouter, Ollama… | Settings > Other services | Any OpenAI-compatible address, with an API key if it needs one |
+| **Claude** | A Claude plan and [Claude Code](https://code.claude.com/docs) | Run `claude auth login` once |
+| **ChatGPT** | A ChatGPT plan and [Codex CLI](https://github.com/openai/codex) | **Settings → Models and sign-in → Sign in** |
+| **Gemini, Grok, OpenRouter, Ollama and others** | An OpenAI-compatible address, and a key if it asks for one | **Settings → Models and sign-in → Other services** |
 
-## How answers become interfaces
+Use counts towards the limits of your own plan, and each provider's terms apply.
 
-1. **Ready-made components**: 49 in `src/genui/` (see them live at `/components`), plus 52 smaller blocks from [OpenUI](https://github.com/thesysdev/open-intelligent-ui). The model writes openui-lang and it renders while it streams.
-2. **Custom React**: the model writes a component. It runs in a sealed iframe with no network, storage or access to the app. Save the good ones and every model can use them by name.
+> [!NOTE]
+> This is an early version. The Claude connection has been tested with real conversations. The ChatGPT connection and the other services are built, but have not yet been tested with real answers.
 
-To add a ready-made component: define it in one of the files in `src/genui/`, add it to that file's list, and add an example to `src/genui/samples.ts`. The prompt, the library page and the tests pick it up from there.
+## Privacy and safety
 
-## Layout
+- **Your data stays with you.** Chats, files and settings are stored on your computer. A message leaves it only to reach the model you picked.
+- **Not open to the internet.** The app answers only the computer it runs on and devices on your Tailscale network. There is no login, so anyone on that network can use it.
+- **Generated code is sealed off.** Components written by a model run in an isolated frame with no network, no storage and no access to the app.
 
-- `server/`: Hono server. `providers.ts` (AI SDK models), `generate.ts` (answers keep going when the browser closes), `prompt.ts`, `db.ts` (SQLite).
-- `src/ui/`: screens. `src/lib/store.ts`: state and streaming. `src/sandbox/`: runtime for custom React.
-- Your data: `~/.local/share/weft/` (the app's first name; `weft.db` holds the chats, `uploads/` the attached files). Export it in Settings > Data.
+Your data is in `~/.local/share/weft` (the app's first name). To make a copy, use **Settings → Data → Export**.
 
-`npm test` checks every component example; `npm run typecheck` checks types.
+## How interactive answers work
 
-The Persian digit fonts in `src/assets/` come from [Vazirmatn](https://github.com/rastikerdar/vazirmatn), under the SIL Open Font License (`src/assets/OFL.txt`).
+```mermaid
+flowchart LR
+  Q[Your question] --> M[Model]
+  M -->|text| T[Formatted text]
+  M -->|OpenUI Lang| L[Ready-made components]
+  M -->|React code| S[Sealed frame]
+  T --> A[One answer, drawn as it arrives]
+  L --> A
+  S --> A
+  A -->|clicks and choices| M
+```
+
+You decide how far it goes: text only, interactive when it helps, or always interactive. Any component can be switched off in the library.
+
+## Development
+
+| Command | What it does |
+|---|---|
+| `npm run build` | Builds the interface. Run it after changing anything in `src/` |
+| `npm start` | Starts the app |
+| `npm test` | Checks every component example, the parsers and the styles |
+| `npm run typecheck` | Checks the types |
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `4850` | Where the app listens |
+| `AICHAT_DATA` | `~/.local/share/weft` | Where chats and files are stored |
+
+```text
+server/        Hono server: models, answers, prompt, SQLite storage
+shared/        Types used by both sides
+src/ui/        Screens
+src/genui/     Ready-made components and their examples
+src/sandbox/   What runs inside the sealed frame
+src/lib/       State, streaming and uploads
+tests/         Unit tests
+```
+
+**Adding a component:** define it in a file in `src/genui/`, add it to that file's list, and add an example to `samples.ts` and `samples.fa.ts`. The prompt, the library page and the tests pick it up from there.
+
+## Built with
+
+[AI SDK](https://ai-sdk.dev), [OpenUI](https://github.com/thesysdev/open-intelligent-ui), [React](https://react.dev), [Vite](https://vite.dev), [Hono](https://hono.dev), [Tailwind CSS](https://tailwindcss.com), [Motion](https://motion.dev) and [Streamdown](https://streamdown.ai). Persian text uses [Vazirmatn](https://github.com/rastikerdar/vazirmatn), under the [SIL Open Font License](src/assets/OFL.txt).
+
+AI Chat is an independent project. It is not made or endorsed by Anthropic, OpenAI or any other provider named here.

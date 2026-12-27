@@ -4,6 +4,7 @@ import '@fontsource-variable/inter/index.css';
 import '@fontsource-variable/newsreader/index.css';
 import '@fontsource-variable/vazirmatn/index.css';
 import 'katex/dist/katex.min.css';
+import 'katex-in-chat/katex.min.css';
 import 'streamdown/styles.css';
 import './app.css';
 import './genui/genui.css';

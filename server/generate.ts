@@ -207,7 +207,7 @@ async function name(threadId: string, first: ChatMessage, model: string) {
   try {
     const { text } = await generateText({
       model: helperModel(model),
-      instructions: "You name conversations. You never answer them. Reply with a specific label of 2 to 6 words that says what the person wants, in the language of the message: no quotes, no full stop, nothing else.",
+      instructions: "You name conversations. You never answer them. Reply with a specific label of 2 to 6 words that says what the person wants. Write it in the language the person wrote in: an English message gets an English label, a Persian one a Persian label. No quotes, no full stop, nothing else.",
       prompt: `<first-message>\n${question}\n${files ? `Attached: ${files}` : ''}\n</first-message>`,
       abortSignal: AbortSignal.timeout(45_000),
     });
@@ -245,7 +245,7 @@ export async function retitle(threadId: string) {
   const last = messages.path(threadId, thread.leaf);
   const { text } = await generateText({
     model: helperModel(thread.model),
-    instructions: "Name this conversation in 2 to 6 words, in the user's language. Reply with the title only: no quotes, no full stop.",
+    instructions: "Name this conversation in 2 to 6 words, in the language the user writes in (English chat, English title). Reply with the title only: no quotes, no full stop.",
     prompt: last.map((m) => `<${m.role}>${textOf(m).slice(0, 1200)}</${m.role}>`).join('\n').slice(-8000),
     abortSignal: AbortSignal.timeout(45_000),
   });

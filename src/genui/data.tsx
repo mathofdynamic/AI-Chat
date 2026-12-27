@@ -205,7 +205,7 @@ const Waterfall = defineComponent({
     bars.push({ label: p.endLabel || t('Result'), a: 0, b: run, k: 'total' });
     const hi = Math.max(0, ...bars.map((b) => Math.max(b.a, b.b))), lo = Math.min(0, ...bars.map((b) => Math.min(b.a, b.b))), s = hi - lo || 1;
     return (
-      <Panel title={p.title}><div className="wf-scroll"><div className="wf-fall" style={vars({ '--n': bars.length })}>{bars.map((b, i) => (
+      <Panel title={p.title}><div className="wf-scroll"><div className="wf-fall" style={vars({ '--n': bars.length, '--min': bars.length > 9 ? '40px' : '62px', '--gap': bars.length > 9 ? '4px' : '8px' })}>{bars.map((b, i) => (
         <div key={i} className={b.k} style={vars({ '--i': i })}>
           <div><i style={{ bottom: `${((Math.min(b.a, b.b) - lo) / s) * 100}%`, height: `${Math.max(1, (Math.abs(b.b - b.a) / s) * 100)}%` }}><b dir="ltr">{b.k === 'up' ? '+' : ''}{fmt(b.k === 'total' ? b.b : b.b - b.a)}{p.unit}</b></i></div>
           <span dir="auto">{b.label}</span>

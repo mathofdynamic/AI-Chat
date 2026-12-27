@@ -128,9 +128,11 @@ const Budget = defineComponent({
   props: z.object({ title: z.string(), total: z.number(), currency: z.string(), items: z.array(z.object({ label: z.string(), amount: z.number() })) }),
   component: ({ props: p, statementId }) => {
     const it = arr(p.items), [edit, set] = useKept<Record<string, number>>(`${statementId ?? 'budget'}_amounts`, {}), amt = (x: { label: string; amount: number }) => num(edit[x.label], num(x.amount)), sum = it.reduce((s, x) => s + amt(x), 0), total = num(p.total, sum) || 1, rest = total - sum;
+    // A symbol goes in front of the number. A word, such as "million tomans", is named once under the total instead.
+    const word = /\p{L}{2,}/u.test(str(p.currency)), sign = word ? '' : str(p.currency);
     let at = 0;
-    return <Panel title={p.title} className="wf-budget"><div className="wf-split"><div className="donut"><svg viewBox="0 0 120 120" aria-hidden><circle cx="60" cy="60" r="48" className="track" />{it.map((x, i) => { const k = amt(x) / Math.max(total, sum), o = at; at += k; return <circle key={i} cx="60" cy="60" r="48" pathLength={1} style={{ stroke: hue(i), strokeDasharray: `${Math.max(0, k - 0.012)} 2`, strokeDashoffset: -o }} />; })}</svg><strong>{p.currency}{fmt(Math.abs(rest))}<i><T>{rest >= 0 ? 'left' : 'over'}</T></i></strong></div>
-      <ul>{it.map((x, i) => <li key={i} style={vars({ '--dot': hue(i) })}><span dir="auto">{x.label}</span><input type="range" min={0} max={total} step={Math.max(1, Math.round(total / 200))} value={amt(x)} aria-label={x.label} style={vars({ '--k': clamp(amt(x) / total, 0, 1), '--h': hue(i) })} onChange={(e) => set({ ...edit, [x.label]: +e.target.value })} /><b>{p.currency}{fmt(amt(x))}</b></li>)}</ul></div></Panel>;
+    return <Panel title={p.title} className="wf-budget"><div className="wf-split"><div className="donut"><svg viewBox="0 0 120 120" aria-hidden><circle cx="60" cy="60" r="48" className="track" />{it.map((x, i) => { const k = amt(x) / Math.max(total, sum), o = at; at += k; return <circle key={i} cx="60" cy="60" r="48" pathLength={1} style={{ stroke: hue(i), strokeDasharray: `${Math.max(0, k - 0.012)} 2`, strokeDashoffset: -o }} />; })}</svg><strong>{sign}{fmt(Math.abs(rest))}<i>{word && `${p.currency} `}<T>{rest >= 0 ? 'left' : 'over'}</T></i></strong></div>
+      <ul>{it.map((x, i) => <li key={i} style={vars({ '--dot': hue(i) })}><span dir="auto">{x.label}</span><input type="range" min={0} max={total} step={Math.max(1, Math.round(total / 200))} value={amt(x)} aria-label={x.label} style={vars({ '--k': clamp(amt(x) / total, 0, 1), '--h': hue(i) })} onChange={(e) => set({ ...edit, [x.label]: +e.target.value })} /><b>{sign}{fmt(amt(x))}</b></li>)}</ul></div></Panel>;
   },
 });
 
