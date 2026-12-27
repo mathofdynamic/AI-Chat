@@ -2,6 +2,7 @@
   "name": "ai-chat",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "AI Chat: one private chat app for your own AI subscriptions",
   "type": "module",
   "engines": {

@@ -6,7 +6,7 @@
 
 **One private chat app for the AI subscriptions you already pay for,<br>with answers you can click, drag and use.**
 
-![Node 22.13+](https://img.shields.io/badge/Node-22.13+-2563ff?style=flat-square) ![AI SDK 7](https://img.shields.io/badge/AI_SDK-7-2563ff?style=flat-square) ![React 19](https://img.shields.io/badge/React-19-2563ff?style=flat-square) ![TypeScript](https://img.shields.io/badge/TypeScript-5-2563ff?style=flat-square)
+![Node 22.13+](https://img.shields.io/badge/Node-22.13+-2563ff?style=flat-square) ![AI SDK 7](https://img.shields.io/badge/AI_SDK-7-2563ff?style=flat-square) ![React 19](https://img.shields.io/badge/React-19-2563ff?style=flat-square) ![TypeScript](https://img.shields.io/badge/TypeScript-5-2563ff?style=flat-square) [![MIT license](https://img.shields.io/badge/License-MIT-2563ff?style=flat-square)](LICENSE)
 
 [Quick start](#quick-start) · [What it does](#what-it-does) · [Connect your AI](#connect-your-ai) · [Privacy](#privacy-and-safety) · [Development](#development)
 
@@ -161,5 +161,9 @@ tests/         Unit tests
 ## Built with
 
 [AI SDK](https://ai-sdk.dev), [OpenUI](https://github.com/thesysdev/open-intelligent-ui), [React](https://react.dev), [Vite](https://vite.dev), [Hono](https://hono.dev), [Tailwind CSS](https://tailwindcss.com), [Motion](https://motion.dev) and [Streamdown](https://streamdown.ai). Persian text uses [Vazirmatn](https://github.com/rastikerdar/vazirmatn), under the [SIL Open Font License](src/assets/OFL.txt).
+
+## License
+
+[MIT](LICENSE). Use it, change it and share it, as long as the copyright notice stays with it. The bundled Vazirmatn fonts keep their own license.
 
 AI Chat is an independent project. It is not made or endorsed by Anthropic, OpenAI or any other provider named here.
