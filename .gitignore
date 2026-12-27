@@ -1,0 +1,6 @@
+node_modules
+.trash_nm
+dist
+*.log
+.env*
+public/sandbox

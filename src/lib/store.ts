@@ -1,0 +1,246 @@
+import { readUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai';
+import { useSyncExternalStore } from 'react';
+import type {
+  AppEvent, ChatMessage, CustomComponent, MemoryItem, ModelInfo, Project, SavedPrompt, SendRequest, Settings, Style, Thread,
+} from '../../shared/types';
+import { DEFAULT_SETTINGS } from '../../shared/types';
+
+export interface Artifact { kind: 'react' | 'html' | 'svg'; title: string; code: string; messageId: string; index: number; open: boolean; props?: string; tab?: 'code' }
+export interface Toast { id: number; text: string; tone?: 'bad'; undo?: () => void }
+export interface State {
+  ready: boolean; offline: boolean;
+  settings: Settings; models: ModelInfo[]; projects: Project[]; threads: Thread[];
+  memories: MemoryItem[]; prompts: SavedPrompt[]; styles: Style[]; components: CustomComponent[];
+  messages: Record<string, ChatMessage[] | undefined>;
+  live: Record<string, string>; // message id → thread id
+  path: string; sidebar: boolean; drawer: boolean; palette: boolean; canvas: Artifact | null;
+  toasts: Toast[]; picks: string[]; effort: Settings['effort']; search: boolean; style: string; ui: Settings['ui'];
+}
+let state: State = {
+  ready: false, offline: false, settings: DEFAULT_SETTINGS, models: [], projects: [], threads: [], memories: [], prompts: [], styles: [], components: [],
+  messages: {}, live: {}, path: location.pathname, sidebar: localStorage.aichatSidebar !== '0', drawer: false, palette: false, canvas: null, toasts: [],
+  picks: [], effort: 'medium', search: false, style: 'normal', ui: 'auto',
+};
+const subs = new Set<() => void>();
+export const get = () => state;
+export function set(p: Partial<State> | ((s: State) => Partial<State>)) {
+  state = { ...state, ...(typeof p === 'function' ? p(state) : p) };
+  subs.forEach((f) => f());
+}
+const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+export const useApp = <T,>(pick: (s: State) => T): T => useSyncExternalStore(subscribe, () => pick(state));
+
+/* ---------- server ---------- */
+export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(`/api${path}`, { method, ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  } catch { throw new Error('AI Chat is not reachable. Check that it is still running on your computer.'); }
+  if (!r.ok) {
+    const text = await r.text();
+    let message = text;
+    try { message = JSON.parse(text).error ?? text; } catch { /* plain text */ }
+    throw new Error(message || `Request failed (${r.status})`);
+  }
+  return r.json();
+}
+let toastId = 0;
+export function toast(text: string, o: Omit<Toast, 'id' | 'text'> = {}) {
+  const id = ++toastId;
+  set((s) => ({ toasts: [...s.toasts.slice(-2), { id, text, ...o }] }));
+  setTimeout(() => dismiss(id), o.undo ? 7000 : 4200);
+}
+export const dismiss = (id: number) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+/** Runs an action and tells the user when it fails. */
+export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  try { return await fn(); } catch (e) { toast((e as Error).message, { tone: 'bad' }); return undefined; }
+}
+
+/* ---------- navigation ---------- */
+export function go(path: string, replace = false) {
+  if (path !== state.path) history[replace ? 'replaceState' : 'pushState'](null, '', path);
+  set({ path, drawer: false, palette: false, ...(path.split('/')[2] !== state.path.split('/')[2] && { canvas: null }) });
+}
+addEventListener('popstate', () => set({ path: location.pathname, canvas: null, drawer: false }));
+
+/* ---------- start ---------- */
+let events: EventSource | undefined;
+export async function boot() {
+  try {
+    const b = await api('/boot');
+    const s: Settings = b.settings;
+    set({
+      settings: s, models: b.models, projects: b.projects, threads: b.threads, memories: b.memories, prompts: b.prompts, styles: b.styles, components: b.components,
+      ...(!state.ready && { picks: [s.defaultModel], effort: s.effort, search: s.search, style: s.style, ui: s.ui }), ready: true, offline: false,
+    });
+    for (const r of b.running) follow(r.threadId, r.id);
+  } catch { set({ offline: true }); setTimeout(boot, 2500); return; }
+  events?.close();
+  events = new EventSource('/api/events');
+  let dropped = false;
+  events.onerror = () => { dropped = true; set({ offline: true }); };
+  events.onopen = () => { if (dropped) { dropped = false; void refresh(); } set({ offline: false }); };
+  events.onmessage = (m) => {
+    const e = JSON.parse(m.data) as AppEvent;
+    if (e.type === 'thread') putThread(e.thread);
+    if (e.type === 'thread-removed') set((s) => ({ threads: s.threads.filter((t) => t.id !== e.id) }));
+    if (e.type === 'message' && !state.live[e.message.id] && state.messages[e.message.threadId]) putMessage(e.message);
+  };
+}
+async function refresh() {
+  await boot();
+  const open = state.path.match(/^\/c\/(.+)/)?.[1];
+  if (open) await loadThread(open, true);
+}
+export const reloadModels = async () => set({ models: await api('/models') });
+
+function putThread(t: Thread) {
+  set((s) => {
+    const threads = s.threads.filter((x) => x.id !== t.id);
+    threads.push(t);
+    threads.sort((a, b) => b.updated - a.updated);
+    return { threads };
+  });
+}
+function putMessage(m: ChatMessage) {
+  set((s) => {
+    const list = s.messages[m.threadId] ?? [];
+    const next = list.some((x) => x.id === m.id) ? list.map((x) => (x.id === m.id ? m : x)) : [...list, m];
+    return { messages: { ...s.messages, [m.threadId]: next } };
+  });
+}
+
+/* ---------- settings ---------- */
+export function saveSettings(p: Partial<Settings>) {
+  set((s) => ({ settings: { ...s.settings, ...p } }));
+  void attempt(() => api('/settings', 'PATCH', p));
+}
+export const saveList = async (key: 'memories' | 'prompts' | 'styles' | 'components', path: string, method: string, body?: unknown) => {
+  const list = await attempt(() => api(path, method, body));
+  if (list) set({ [key]: list } as any);
+  return list;
+};
+
+/* ---------- threads ---------- */
+export async function loadThread(id: string, force = false) {
+  if (state.messages[id] && !force) return true;
+  try {
+    const d = await api<{ thread: Thread; messages: ChatMessage[]; running: string[] }>(`/threads/${id}`);
+    set((s) => ({ messages: { ...s.messages, [id]: d.messages } }));
+    putThread(d.thread);
+    d.running.forEach((r) => follow(id, r));
+    return true;
+  } catch { return false; }
+}
+export async function patchThread(id: string, p: Partial<Thread>) {
+  const old = state.threads.find((t) => t.id === id);
+  if (old) putThread({ ...old, ...p });
+  await attempt(() => api(`/threads/${id}`, 'PATCH', p));
+}
+export async function deleteThread(id: string) {
+  if (!(await attempt(() => api(`/threads/${id}`, 'DELETE')))) return;
+  set((s) => ({ threads: s.threads.filter((t) => t.id !== id) }));
+  if (state.path === `/c/${id}`) go('/');
+}
+export async function fork(id: string, leaf: string) {
+  const t = await attempt(() => api<Thread>(`/threads/${id}/fork`, 'POST', { leaf }));
+  if (t) { putThread(t); go(`/c/${t.id}`); toast('Copied into a new conversation'); }
+}
+
+/** The visible conversation: from the chosen end back to the start. */
+export function pathOf(list: ChatMessage[], leaf: string | null) {
+  const by = new Map(list.map((m) => [m.id, m]));
+  const out: ChatMessage[] = [];
+  for (let m = by.get(leaf ?? '') ?? list[list.length - 1]; m; m = m.parentId ? by.get(m.parentId) : undefined) out.unshift(m);
+  return out;
+}
+export const siblings = (list: ChatMessage[], m: ChatMessage) => list.filter((x) => x.parentId === m.parentId && x.role === m.role);
+/** Shows another version of a message, down to the latest reply under it. */
+export function showVersion(threadId: string, m: ChatMessage) {
+  const list = state.messages[threadId] ?? [];
+  let end = m;
+  for (;;) { const kids = list.filter((x) => x.parentId === end.id); if (!kids.length) break; end = kids[kids.length - 1]!; }
+  void patchThread(threadId, { leaf: end.id });
+}
+export async function deleteMessage(m: ChatMessage) {
+  const r = await attempt(() => api<{ removed: string[]; leaf: string | null }>(`/messages/${m.id}`, 'DELETE'));
+  if (!r) return;
+  set((s) => ({ messages: { ...s.messages, [m.threadId]: (s.messages[m.threadId] ?? []).filter((x) => !r.removed.includes(x.id)) } }));
+  const t = state.threads.find((x) => x.id === m.threadId);
+  if (t) putThread({ ...t, leaf: r.leaf });
+}
+export function saveUi(m: ChatMessage, block: number, value: Record<string, unknown>) {
+  const ui = { ...m.metadata.ui, [block]: value };
+  m.metadata.ui = ui; // no re-render needed: the block already shows it
+  clearTimeout(uiTimers.get(m.id));
+  uiTimers.set(m.id, setTimeout(() => void api(`/messages/${m.id}`, 'PATCH', { ui }).catch(() => {}), 500));
+}
+const uiTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/* ---------- sending and streaming ---------- */
+export interface Outgoing { threadId?: string; projectId?: string | null; temporary?: boolean; parentId: string | null; text?: string; content?: any[]; extraParts?: any[]; models?: string[] }
+export async function send(o: Outgoing): Promise<Thread | undefined> {
+  const known = new Set(state.models.map((m) => m.id));
+  const models = (o.models ?? state.picks).filter((m) => known.has(m));
+  const req: SendRequest = { ...o, models, effort: state.effort, search: state.search, style: state.style, ui: state.ui };
+  const r = await attempt(() => api<{ thread: Thread; messages: ChatMessage[] }>('/send', 'POST', req));
+  if (!r) return undefined;
+  set((s) => {
+    const old = s.messages[r.thread.id] ?? [];
+    return { messages: { ...s.messages, [r.thread.id]: [...old.filter((m) => !r.messages.some((n) => n.id === m.id)), ...r.messages] } };
+  });
+  putThread(r.thread);
+  r.messages.filter((m) => m.role === 'assistant').forEach((m) => follow(r.thread.id, m.id));
+  return r.thread;
+}
+export const stop = (ids: string[]) => attempt(() => api('/stop', 'POST', { ids }));
+
+async function* events$(res: Response): AsyncGenerator<string> {
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    let end: number;
+    while ((end = buffer.indexOf('\n\n')) >= 0) {
+      const line = buffer.slice(0, end).split('\n').find((l) => l.startsWith('data:'));
+      buffer = buffer.slice(end + 2);
+      if (line) yield line.slice(5).trim();
+    }
+  }
+}
+/** Follows one answer from its first word, whichever window asked for it. */
+export async function follow(threadId: string, id: string) {
+  if (state.live[id]) return;
+  set((s) => ({ live: { ...s.live, [id]: threadId } }));
+  let ended = false;
+  try {
+    const res = await fetch(`/api/runs/${id}`);
+    const chunks = new ReadableStream<UIMessageChunk>({
+      async start(c) {
+        try {
+          for await (const d of events$(res)) {
+            if (d === '[DONE]' || d === '[GONE]') { ended = true; break; }
+            c.enqueue(JSON.parse(d));
+          }
+        } catch { /* connection lost: the server keeps writing */ }
+        c.close();
+      },
+    });
+    let latest: UIMessage | undefined, queued = false;
+    const flush = () => {
+      queued = false;
+      const now = state.messages[threadId]?.find((m) => m.id === id);
+      if (latest && now) putMessage({ ...now, parts: latest.parts, metadata: { ...now.metadata, ...(latest.metadata as object) } });
+    };
+    for await (const m of readUIMessageStream({ stream: chunks, terminateOnError: false })) {
+      latest = m;
+      if (!queued) { queued = true; document.hidden ? setTimeout(flush, 200) : requestAnimationFrame(flush); }
+    }
+    flush();
+  } catch { /* handled below */ }
+  set((s) => { const live = { ...s.live }; delete live[id]; return { live }; });
+  if (!ended) setTimeout(() => void loadThread(threadId, true), 1500);
+  else if (!state.messages[threadId]?.find((m) => m.id === id)?.metadata.finishedAt) void loadThread(threadId, true);
+}

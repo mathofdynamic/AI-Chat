@@ -1,0 +1,132 @@
+import { AnimatePresence, motion } from 'motion/react';
+import { ArrowUp, BookMarked, Check, Globe, LayoutDashboard, Paperclip, Plus, Quote, Search, Settings2, SlidersHorizontal, Square, Star, X } from 'lucide-react';
+import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { BUILTIN_STYLES, type Effort, type ModelInfo, type UiLevel } from '../../shared/types';
+import { go, saveSettings, send, set, stop, toast, useApp } from '../lib/store';
+import { ease, IconBtn, Item, Logo, Pop, Segmented, Switch, useMedia } from './base';
+import { getUpload, progressOf, retryUpload, settled, useUploads } from '../lib/uploads';
+import { Editor, plain, toContent, uploadIds, type EditorHandle, type Piece } from './Editor';
+import { pluck } from './Weave';
+
+export const EFFORTS: Record<Effort, string> = { low: 'Light', medium: 'Normal', high: 'Deep', xhigh: 'Deeper', max: 'Maximum' };
+export const LEVELS: Record<UiLevel, [string, string]> = { off: ['Text only', 'Plain written answers'], auto: ['Automatic', 'Interactive when it helps'], rich: ['Always interactive', 'Charts, tools and cards wherever possible'] };
+
+export function ModelMenu({ up }: { up?: boolean }) {
+  const models = useApp((s) => s.models), picks = useApp((s) => s.picks), effort = useApp((s) => s.effort), hidden = useApp((s) => s.settings.hiddenModels), fav = useApp((s) => s.settings.favourites);
+  const [q, setQ] = useState(''), [from, setFrom] = useState('all'), [many, setMany] = useState(picks.length > 1);
+  const chosen = picks.map((p) => models.find((m) => m.id === p)).filter(Boolean) as ModelInfo[], first = chosen[0];
+  const efforts = (['low', 'medium', 'high', 'xhigh', 'max'] as Effort[]).filter((e) => chosen.some((m) => m.efforts.includes(e)));
+  const shown = models.filter((m) => (!hidden.includes(m.id) || picks.includes(m.id)) && (from === 'all' || m.providerName === from) && `${m.name} ${m.providerName} ${m.hint}`.toLowerCase().includes(q.toLowerCase()));
+  const groups = [...(fav.length && !q && from === 'all' ? [['Favourites', shown.filter((m) => fav.includes(m.id))] as const] : []), ...[...new Set(shown.map((m) => m.providerName))].map((p) => [p, shown.filter((m) => m.providerName === p && (q || from !== 'all' || !fav.includes(m.id)))] as const)].filter(([, l]) => l.length);
+  const companies = [...new Set(models.map((m) => m.providerName))];
+  const pick = (id: string, close: () => void) => {
+    if (!many) { set({ picks: [id] }); close(); return; }
+    const next = picks.includes(id) ? picks.filter((p) => p !== id) : [...picks, id];
+    if (next.length > 3) toast('Compare up to 3 models at once');
+    else if (next.length) set({ picks: next });
+  };
+  return (
+    <Pop up={!!up} align="end" width={344} className="models" button={({ toggle, ref, open }) => <Tool ref={ref} className="model-btn" open={open} aria-expanded={open} aria-label={`Model: ${chosen.map((m) => m.name).join(', ') || 'none'}`} onClick={toggle}
+      icon={chosen.length ? <span className="logos">{chosen.map((m) => <Logo key={m.id} id={m.id} size={17} />)}</span> : <Plus />} label={chosen.length > 1 ? `${chosen.length} models` : first ? `${first.name}${first.efforts.length ? `, ${EFFORTS[effort].toLowerCase()} thinking` : ''}` : 'Choose a model'} />}>
+      {(close) => <>
+        <label className="find"><Search /><input placeholder="Find a model" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        {companies.length > 1 && <Segmented label="Company" value={from} onChange={setFrom} options={[{ id: 'all', label: 'All' }, ...companies.map((c) => ({ id: c, label: c }))]} />}
+        <div className="pop-scroll">{groups.map(([name, list]) => <section key={name}><h6>{name}</h6>{list.map((m) => (
+          <div key={m.id} className="model-row"><button type="button" className={`item${picks.includes(m.id) ? ' on' : ''}`} onClick={() => pick(m.id, close)}><i><Logo id={m.id} size={17} /></i><span>{m.name}<small>{m.hint}</small></span>{picks.includes(m.id) && <Check className="tick" />}</button>
+            <button type="button" className={`star${fav.includes(m.id) ? ' on' : ''}`} aria-label={fav.includes(m.id) ? `Remove ${m.name} from favourites` : `Add ${m.name} to favourites`} onClick={() => saveSettings({ favourites: fav.includes(m.id) ? fav.filter((f) => f !== m.id) : [...fav, m.id] })}><Star /></button></div>))}</section>)}
+          {!groups.length && <p className="none">No model matches “{q}”.</p>}</div>
+        <footer>
+          {efforts.length > 0 && <div className="effort"><div><span>Thinking</span><b>{EFFORTS[effort]}</b></div><input type="range" min={0} max={efforts.length - 1} step={1} value={Math.max(0, efforts.indexOf(effort))} aria-label="Thinking depth" aria-valuetext={EFFORTS[effort]} style={{ '--k': Math.max(0, efforts.indexOf(effort)) / Math.max(1, efforts.length - 1) } as any} onChange={(e) => set({ effort: efforts[+e.target.value]! })} /></div>}
+          <label className="line"><span>Compare models<small>{many ? (picks.length > 1 ? `${picks.length} picked. Answers appear side by side.` : 'Now pick 1 or 2 more above.') : 'Ask up to 3 at once and keep the best answer'}</small></span><Switch label="Compare models" on={many} onChange={(v) => { setMany(v); if (!v) set({ picks: picks.slice(0, 1) }); }} /></label>
+        </footer></>}
+    </Pop>
+  );
+}
+
+export const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+
+/** An icon that opens to show its name on hover, on keyboard focus, while its menu is open, and for a moment after it changes. */
+export const Tool = forwardRef<HTMLButtonElement, { icon: ReactNode; label: string; on?: boolean; open?: boolean; dot?: boolean } & React.ButtonHTMLAttributes<HTMLButtonElement>>(function Tool({ icon, label, on, open, dot, className = '', ...p }, ref) {
+  const [flash, setFlash] = useState(false), first = useRef(true);
+  useEffect(() => { if (first.current) { first.current = false; return; } setFlash(true); const t = setTimeout(() => setFlash(false), 1500); return () => clearTimeout(t); }, [label, on]);
+  return <button type="button" ref={ref} className={`tool${on ? ' on' : ''}${open || flash ? ' open' : ''}${dot ? ' dot' : ''} ${className}`} {...p}>{icon}<span className="tool-label"><span dir="auto">{label}</span></span></button>;
+});
+
+const drafts = new Map<string, Piece[]>();
+export interface ComposerProps { threadId?: string; projectId?: string | null; temporary?: boolean; parentId: string | null; running?: string[]; quote?: string | null; clearQuote?: () => void; autoFocus?: boolean; placeholder?: string; rtl?: boolean }
+export function Composer({ threadId, projectId, temporary, parentId, running = [], quote, clearQuote, autoFocus, placeholder, rtl }: ComposerProps) {
+  const key = threadId ?? projectId ?? 'new', editor = useRef<EditorHandle>(null), file = useRef<HTMLInputElement>(null), cancel = useRef(false);
+  const [pieces, setPieces] = useState<Piece[]>(() => drafts.get(key) ?? []), [busy, setBusy] = useState<'' | 'files' | 'sending'>(''), [drag, setDrag] = useState(false), [at, setAt] = useState(0);
+  const sendKey = useApp((s) => s.settings.sendKey), search = useApp((s) => s.search), ui = useApp((s) => s.ui), style = useApp((s) => s.style), own = useApp((s) => s.styles), prompts = useApp((s) => s.prompts), dir = useApp((s) => s.settings.direction);
+  const phone = useMedia('(max-width: 720px)'), styles = useMemo(() => [...BUILTIN_STYLES, ...own], [own]);
+  const canSearch = useApp((s) => s.models.some((m) => s.picks.includes(m.id) && m.search)), model = useApp((s) => (s.picks.length > 1 ? `${s.picks.length} models` : s.models.find((m) => m.id === s.picks[0])?.name));
+  useUploads();
+  const text = plain(pieces), ids = uploadIds(pieces), pending = ids.filter((i) => getUpload(i)?.state !== 'done'), progress = progressOf(ids);
+  const slash = ids.length ? undefined : text.match(/^\/(\S*)$/)?.[1], found = slash === undefined ? [] : prompts.filter((p) => p.title.toLowerCase().includes(slash.toLowerCase())).slice(0, 7);
+
+  useEffect(() => { if (autoFocus && !phone) editor.current?.focus(); }, [key, autoFocus]);
+  useEffect(() => { if (quote) editor.current?.focus(); }, [quote]);
+  useEffect(() => {
+    let last = '';
+    const fill = (e: Event) => {
+      const box = editor.current, before = box?.read() ?? [], text = (e as CustomEvent<string>).detail, own = uploadIds(before).length > 0 || !['', last.trim(), text.trim()].includes(plain(before).trim());
+      box?.text(text); last = text;
+      if (own) toast('Your message was replaced', { undo: () => editor.current?.write(before) });
+    };
+    addEventListener('composer-fill', fill);
+    return () => removeEventListener('composer-fill', fill);
+  }, []);
+
+  const submit = async () => {
+    const now = editor.current!.read(), files = uploadIds(now);
+    if ((!plain(now).trim() && now.every((p) => p.type === 'text')) || busy || running.length) return;
+    cancel.current = false;
+    if (files.some((i) => getUpload(i)?.state !== 'done')) {
+      files.forEach(retryUpload);
+      setBusy('files');
+      const ok = await settled(files, () => cancel.current);
+      if (!ok) { setBusy(''); if (!cancel.current) toast('A file did not arrive, so nothing was sent. Click the file to try again.', { tone: 'bad' }); return; }
+    }
+    setBusy('sending'); pluck(1);
+    const t = await send({ ...(threadId && { threadId }), projectId: projectId ?? null, temporary: !!temporary, parentId, content: toContent(now), ...(quote && { extraParts: [{ type: 'data-quote', data: { text: quote } }] }) });
+    setBusy('');
+    if (!t) return;
+    drafts.delete(key); editor.current?.write([]); clearQuote?.();
+    if (!threadId) go(`/c/${t.id}`);
+  };
+  const use = (body: string) => editor.current?.text(body);
+  const ready = pieces.some((p) => p.type !== 'text' || p.text.trim());
+  const ask = placeholder ?? (rtl ? `پاسخ به ${model ?? 'دستیار'}` : threadId ? `Reply to ${model ?? 'the assistant'}` : `Ask ${model ?? 'anything'}`);
+  return (
+    <div className={`composer${drag ? ' drag' : ''}${busy ? ' busy' : ''}`} onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false); }} onDropCapture={() => setDrag(false)} onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); editor.current?.addFiles(e.dataTransfer.files); } }}>
+      <AnimatePresence>{found.length > 0 && <motion.div className="slash glass" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { duration: 0.25, ease } }} exit={{ opacity: 0, transition: { duration: 0.12 } }}><h6>Saved prompts</h6>{found.map((p, i) => <Item key={p.id} className={`item${i === at ? ' at' : ''}`} icon={<BookMarked />} note={p.body.slice(0, 80)} onPointerEnter={() => setAt(i)} onClick={() => use(p.body)}>{p.title}</Item>)}</motion.div>}</AnimatePresence>
+      <AnimatePresence initial={false}>{quote && <motion.div className="chips" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.28, ease }}><div className="chip quote"><Quote /><span dir="auto">{quote}</span><button type="button" aria-label="Remove quote" onClick={clearQuote}><X /></button></div></motion.div>}</AnimatePresence>
+      <Editor ref={editor} label="Message" placeholder={ask} dir={dir} rtl={!!rtl} locked={!!busy} initial={pieces} onChange={(p) => { setPieces(p); drafts.set(key, p); setAt(0); pluck(0.5); }}
+        onKeyDown={(e) => {
+          if (found.length) {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setAt((at + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length); return; }
+            if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); use(found[at]?.body ?? ''); return; }
+          }
+          if (e.key === 'Enter' && !e.shiftKey && (e.ctrlKey || e.metaKey || (sendKey === 'enter' && !phone))) { e.preventDefault(); void submit(); }
+        }} />
+      <div className="tools">
+        <input ref={file} type="file" multiple hidden onChange={(e) => { editor.current?.addFiles([...e.target.files!]); e.target.value = ''; }} />
+        <Pop up width={250} button={({ toggle, ref, open }) => <Tool ref={ref} icon={<Plus />} label="Add" open={open} aria-label="Add files and more" aria-expanded={open} onClick={toggle} />}>{(close) => <>
+          <Item icon={<Paperclip />} note="Goes in where your cursor is" onClick={() => { close(); file.current?.click(); }}>Add files or pictures</Item>
+          <Item icon={<BookMarked />} note={prompts.length ? 'Or type / in an empty message' : 'Save the ones you use often'} onClick={() => { close(); if (prompts.length) use('/'); else go('/settings/prompts'); }}>Saved prompts</Item>
+          <Item icon={<Settings2 />} onClick={() => { close(); go('/settings/assistant'); }}>Your instructions</Item></>}</Pop>
+        <Tool icon={<Globe />} label={search ? 'Search on' : 'Search'} on={search} aria-label="Search the web" aria-pressed={search} disabled={!canSearch} onClick={() => set({ search: !search })} />
+        <Pop up width={270} button={({ toggle, ref, open }) => <Tool ref={ref} icon={<LayoutDashboard />} label={ui === 'rich' ? 'Always interactive' : ui === 'auto' ? 'Interactive' : 'Text only'} on={ui !== 'off'} open={open} aria-expanded={open} aria-label={`Interactive answers: ${LEVELS[ui][0]}`} onClick={toggle} />}>{(close) => <><h6>How answers look</h6>{(Object.keys(LEVELS) as UiLevel[]).map((l) => <Item key={l} on={l === ui} note={LEVELS[l][1]} onClick={() => { set({ ui: l }); close(); }}>{LEVELS[l][0]}</Item>)}<hr /><Item onClick={() => { close(); go('/components'); }}>See all components</Item></>}</Pop>
+        <Pop up width={270} button={({ toggle, ref, open }) => <Tool ref={ref} icon={<SlidersHorizontal />} label={style === 'normal' ? 'Style' : styles.find((s) => s.id === style)?.name ?? 'Style'} on={style !== 'normal'} open={open} aria-expanded={open} aria-label="Writing style" onClick={toggle} />}>{(close) => <><h6>Writing style</h6><div className="pop-scroll">{styles.map((s) => <Item key={s.id} on={s.id === style} note={s.description} onClick={() => { set({ style: s.id }); close(); }}>{s.name}</Item>)}</div><hr /><Item onClick={() => { close(); go('/settings/assistant'); }}>Create a style</Item></>}</Pop>
+        <span className="gap" />
+        <AnimatePresence>{busy === 'files' && <motion.span className="waiting" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.28, ease }}>Uploading {Math.round(progress * 100)}%, then it sends</motion.span>}</AnimatePresence>
+        <ModelMenu up />
+        {busy ? <IconBtn label={busy === 'files' ? 'Cancel sending' : 'Sending'} className={`send is-busy ${busy === 'sending' ? 'is-sending' : ''}`} style={{ '--p': busy === 'files' ? progress : 0.25 } as any} onClick={() => { cancel.current = true; }}><svg viewBox="0 0 36 36" className="send-ring"><circle cx="18" cy="18" r="13" /><circle className="v" cx="18" cy="18" r="13" pathLength={1} /></svg>{busy === 'files' && <X />}</IconBtn>
+          : running.length ? <IconBtn label="Stop" className="send stop" onClick={() => void stop(running)}><Square /></IconBtn>
+          : <IconBtn label={pending.length ? 'Send when the upload is done' : sendKey === 'enter' ? 'Send' : 'Send (Ctrl + Enter)'} className="send" disabled={!ready} onClick={() => void submit()}><ArrowUp /></IconBtn>}
+      </div>
+      {drag && <div className="dropping"><Paperclip />Drop it in the text, exactly where you want it</div>}
+    </div>
+  );
+}
+export const fillComposer = (text: string) => dispatchEvent(new CustomEvent('composer-fill', { detail: text }));

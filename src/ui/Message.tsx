@@ -1,0 +1,160 @@
+import { code as codePlugin } from '@streamdown/code';
+import { math } from '@streamdown/math';
+import { mermaid } from '@streamdown/mermaid';
+import { AnimatePresence, motion } from 'motion/react';
+import { AlertTriangle, BookmarkPlus, Check, ChevronLeft, ChevronRight, Copy, CornerDownRight, FileText, GitFork, Globe, MoreHorizontal, Pencil, RotateCcw, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Streamdown } from 'streamdown';
+import type { ChatMessage } from '../../shared/types';
+import { copyText, isRtl, rtlText } from '../genui/kit';
+import { Custom, Live, Saved } from '../genui/Live';
+import { readable, segments } from '../lib/segments';
+import { deleteMessage, fork, go, saveList, saveUi, send, showVersion, toast, useApp } from '../lib/store';
+import { Btn, ease, IconBtn, Item, Logo, Pop } from './base';
+import { settled } from '../lib/uploads';
+import { EFFORTS } from './Composer';
+import { Editor, fromParts, toContent, uploadIds, type EditorHandle } from './Editor';
+import { Guard } from './Guard';
+import { Thinker, type Mood } from './Thinker';
+
+const plugins = { code: codePlugin, math, mermaid };
+export const Prose = memo(function Prose({ text, live }: { text: string; live?: boolean }) {
+  const motionOn = useApp((s) => s.settings.motion === 'full'), dir = useApp((s) => s.settings.direction);
+  return <Streamdown className="prose" plugins={plugins} dir={dir} isAnimating={!!live} mode={live ? 'streaming' : 'static'} animated={motionOn && live ? { animation: 'blurIn', duration: 260, sep: 'word' } as any : false} linkSafety={{ enabled: false }} controls={{ code: true, table: true, mermaid: true } as any}>{text}</Streamdown>;
+});
+
+const textOf = (m: ChatMessage) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n');
+const secs = (ms: number) => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
+
+function Seconds({ from }: { from: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
+  return <span className="secs">{secs(Date.now() - from)}</span>;
+}
+const toolLine = (p: any) => {
+  const name = String(p.toolName ?? p.type.replace(/^tool-/, '')), i = p.input ?? {};
+  if (/fetch/i.test(name)) { let host = String(i.url ?? ''); try { host = new URL(host).hostname.replace(/^www\./, ''); } catch { /* still typing */ } return { verb: 'Reading', done: 'Read', what: host, url: i.url }; }
+  if (/search/i.test(name)) return { verb: 'Searching for', done: 'Searched for', what: i.query ?? i.action?.query ?? '' };
+  return { verb: 'Using', done: 'Used', what: name.replace(/_/g, ' ') };
+};
+const doneTool = (p: any) => /^output/.test(p.state ?? '');
+
+/** What happened before the answer: thoughts and searches, folded once the answer starts. */
+function Work({ m, live, writing, fa }: { m: ChatMessage; live: boolean; writing: boolean; fa: boolean }) {
+  const pref = useApp((s) => s.settings.reasoning), [user, setUser] = useState<boolean | null>(null), body = useRef<HTMLDivElement>(null);
+  const steps = m.parts.filter((p) => (p.type === 'reasoning' && p.text?.trim()) || p.type === 'dynamic-tool' || p.type.startsWith('tool-'));
+  const active = live && !writing, open = user ?? (pref === 'open' ? true : pref === 'closed' ? false : active);
+  const last = steps[steps.length - 1], tool = last && last.type !== 'reasoning' && !doneTool(last) ? toolLine(last) : null, searches = steps.filter((p) => p.type !== 'reasoning').length;
+  useEffect(() => { if (active) body.current?.scrollTo({ top: 1e6, behavior: 'smooth' }); }, [last?.text, steps.length]);
+  if (!steps.length && !active) return null;
+  const mood: Mood = tool ? 'searching' : 'thinking', took = (m.metadata.firstTokenAt ?? m.metadata.finishedAt ?? Date.now()) - (m.metadata.startedAt ?? m.created);
+  return (
+    <div className={`work${active ? ' active' : ''}`}>
+      <button type="button" className="work-head" aria-expanded={open} disabled={!steps.length} onClick={() => setUser(!open)}>
+        {active ? <><Thinker mood={mood} size={20} /><span className="shimmer" dir="auto">{tool ? (fa ? `در حال جست‌وجو: ${tool.what}` : `${tool.verb} ${tool.what}`) : fa ? 'در حال فکر کردن' : 'Thinking'}</span><Seconds from={m.metadata.startedAt ?? m.created} /></> : <span>{fa ? `${Math.max(1, Math.round(took / 1000))} ثانیه فکر کرد${searches ? ` و ${searches} بار جست‌وجو کرد` : ''}` : searches ? `Worked for ${secs(took)}, ${searches} ${searches === 1 ? 'lookup' : 'lookups'}` : `Thought for ${secs(took)}`}</span>}
+        {steps.length > 0 && <ChevronRight className="turn" />}
+      </button>
+      <AnimatePresence initial={false}>{open && steps.length > 0 && <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1, transition: { duration: 0.42, ease } }} exit={{ height: 0, opacity: 0, transition: { duration: 0.26, ease } }} style={{ overflow: 'hidden' }}>
+        <div ref={body} className="work-body">{steps.map((p, i) => {
+          if (p.type === 'reasoning') return <div key={i} className="thought"><i /><Prose text={p.text.trim()} /></div>;
+          const l = toolLine(p); return <div key={i} className={`lookup${doneTool(p) ? '' : ' now'}`}><Globe /><span dir="auto">{doneTool(p) ? l.done : l.verb} {l.url && /^https?:/.test(l.url) ? <a href={l.url} target="_blank" rel="noreferrer noopener">{l.what}</a> : <b>{l.what}</b>}{p.state === 'output-error' && ' (failed)'}</span></div>;
+        })}</div></motion.div>}</AnimatePresence>
+    </div>
+  );
+}
+
+function Versions({ m, all }: { m: ChatMessage; all: ChatMessage[] }) {
+  const i = all.findIndex((x) => x.id === m.id);
+  if (all.length < 2) return null;
+  return <div className="versions"><button type="button" aria-label="Previous version" disabled={i <= 0} onClick={() => showVersion(m.threadId, all[i - 1]!)}><ChevronLeft /></button><span>{i + 1} / {all.length}</span><button type="button" aria-label="Next version" disabled={i >= all.length - 1} onClick={() => showVersion(m.threadId, all[i + 1]!)}><ChevronRight /></button></div>;
+}
+function CopyBtn({ text }: { text: () => string }) {
+  const [ok, set] = useState(false);
+  return <IconBtn label={ok ? 'Copied' : 'Copy'} side="bottom" onClick={async () => { if (await copyText(text())) { set(true); setTimeout(() => set(false), 1500); } }}>{ok ? <Check /> : <Copy />}</IconBtn>;
+}
+function Speak({ text }: { text: () => string }) {
+  const [on, set] = useState(false);
+  useEffect(() => () => { if (on) speechSynthesis.cancel(); }, [on]);
+  if (!('speechSynthesis' in window)) return null;
+  return <IconBtn label={on ? 'Stop reading' : 'Read aloud'} side="bottom" onClick={() => {
+    speechSynthesis.cancel();
+    if (on) { set(false); return; }
+    const t = text().replace(/```[\s\S]*?```/g, '').replace(/[#*_`>|]/g, ''), u = new SpeechSynthesisUtterance(t);
+    u.lang = /[\u0600-\u06ff]/.test(t) ? 'fa-IR' : 'en-US'; u.onend = u.onerror = () => set(false);
+    speechSynthesis.speak(u); set(true);
+  }}>{on ? <VolumeX /> : <Volume2 />}</IconBtn>;
+}
+
+/** A picture at full size, over the blurred page. */
+function Lightbox({ src, name, onClose }: { src: string | null; name: string; onClose: () => void }) {
+  useEffect(() => { if (!src) return; const f = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, [src]);
+  return createPortal(<AnimatePresence>{src && <motion.div className="veil lightbox" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 0.25 } }} exit={{ opacity: 0, transition: { duration: 0.15 } }} onClick={onClose}><motion.img src={src} alt={name} initial={{ scale: 0.94, y: 14 }} animate={{ scale: 1, y: 0, transition: { duration: 0.4, ease } }} exit={{ scale: 0.97 }} /></motion.div>}</AnimatePresence>, document.body);
+}
+export const UserMessage = memo(function UserMessage({ m, versions, busy }: { m: ChatMessage; versions: ChatMessage[]; busy: boolean }) {
+  const [edit, setEdit] = useState(false), [sending, setSending] = useState(false), [zoom, setZoom] = useState<{ src: string; name: string } | null>(null), editor = useRef<EditorHandle>(null), dir = useApp((s) => s.settings.direction);
+  const body = m.parts.filter((p) => p.type === 'text' || p.type === 'file' || p.type === 'data-file'), text = body.filter((p) => p.type === 'text').map((p) => p.text).join(''), quote = m.parts.find((p) => p.type === 'data-quote'), form = m.parts.find((p) => p.type === 'data-form');
+  const pictures = !text.trim() && body.every((p) => p.type === 'file' && p.mediaType.startsWith('image/'));
+  const save = async () => {
+    const now = editor.current!.read();
+    if (sending || now.every((p) => p.type === 'text' && !p.text.trim())) return;
+    setSending(true);
+    if (await settled(uploadIds(now), () => false)) { setEdit(false); await send({ threadId: m.threadId, parentId: m.parentId, content: toContent(now), extraParts: [quote, form].filter(Boolean) }); } else toast('A file did not arrive. Click it to try again.', { tone: 'bad' });
+    setSending(false);
+  };
+  const part = (p: any, i: number) => {
+    if (p.type === 'text') return <span key={i}>{p.text}</span>;
+    const name = p.type === 'file' ? p.filename ?? 'Picture' : p.data.name, image = p.type === 'file' && p.mediaType.startsWith('image/');
+    return <button type="button" key={i} dir="ltr" className={`att${pictures ? ' large' : ''}`} title={name} disabled={!image} onClick={() => setZoom({ src: p.url, name })}>{pictures ? <img src={p.url} alt={name} /> : <><span className="att-pic">{image ? <img src={p.url} alt="" /> : <FileText />}</span><span className="att-name">{name}</span></>}</button>;
+  };
+  return (
+    <motion.article className="msg user" data-id={m.id} initial={Date.now() - m.created < 3000 ? { opacity: 0, y: 26 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease }}>
+      {quote && <blockquote dir="auto"><CornerDownRight />{quote.data.text}</blockquote>}
+      {edit ? <div className="editing"><Editor ref={editor} label="Edit message" placeholder="" dir={dir} initial={fromParts(body)} locked={sending} onChange={() => {}} onKeyDown={(e) => { if (e.key === 'Escape') setEdit(false); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void save(); } }} /><footer><small>The old version stays. Switch with the arrows.</small><Btn onClick={() => setEdit(false)}>Cancel</Btn><Btn kind="main" disabled={sending} onClick={() => void save()}>Send</Btn></footer></div>
+        : body.length > 0 && <div className={`bubble${pictures ? ' pictures' : ''}`} dir={dir}>{body.map(part)}</div>}
+      {form && <details className="values"><summary>Sent with your choices</summary><pre dir="auto">{Object.entries(form.data).map(([k, v]) => `${k.replace(/^\$/, '')}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('\n')}</pre></details>}
+      <div className="acts"><Versions m={m} all={versions} /><CopyBtn text={() => text} /><IconBtn label="Edit" side="bottom" disabled={busy} onClick={() => { setEdit(true); setTimeout(() => editor.current?.focus(), 40); }}><Pencil /></IconBtn></div>
+      <Lightbox src={zoom?.src ?? null} name={zoom?.name ?? ''} onClose={() => setZoom(null)} />
+    </motion.article>
+  );
+});
+
+function Trouble({ m, retry }: { m: ChatMessage; retry: () => void }) {
+  const { errorKind: k, error, model = '' } = m.metadata, gpt = model.startsWith('codex');
+  return <div className="trouble"><AlertTriangle /><div><b>{k === 'auth' ? `${gpt ? 'ChatGPT' : 'Claude'} needs you to sign in again` : k === 'limit' ? 'This plan has reached its limit for now' : 'The answer did not arrive'}</b><p dir="auto">{k === 'auth' ? 'Your message is saved. Sign in, then try again.' : k === 'limit' ? `${error}. Switch to another model to go on.` : error}</p><div>{k === 'auth' && <Btn kind="main" onClick={() => go('/settings/models')}>Sign in</Btn>}<Btn onClick={retry}><RotateCcw />Try again</Btn></div></div></div>;
+}
+
+export const Answer = memo(function Answer({ m, versions, live, last, column, picked, onPick }: { m: ChatMessage; versions: ChatMessage[]; live: boolean; last: boolean; column?: boolean; picked?: boolean; onPick?: () => void }) {
+  const models = useApp((s) => s.models), hidden = useApp((s) => s.settings.hiddenModels), showMeta = useApp((s) => s.settings.showMeta), temp = useApp((s) => !!s.threads.find((t) => t.id === m.threadId)?.temporary);
+  const text = textOf(m), parts = useMemo(() => segments(text, live), [text, live]), writing = !!text.trim(), meta = m.metadata;
+  const retry = (model = meta.model!) => void send({ threadId: m.threadId, parentId: m.parentId, models: [model] });
+  const ask = (t: string, form?: Record<string, unknown>) => { if (live) return; void send({ threadId: m.threadId, parentId: m.id, text: t, ...(form && { extraParts: [{ type: 'data-form', data: form }] }) }); };
+  const asked = useApp((s) => s.messages[m.threadId]?.find((x) => x.id === m.parentId)), fa = rtlText(text) || (!text.trim() && !!asked && rtlText(textOf(asked))) || (!rtlText(text) && parts.every((s) => s.type !== 'text') && isRtl(text));
+  const open = parts[parts.length - 1], building = live && open && open.type !== 'text' && open.open, making = building && open.type !== 'ui';
+  return (
+    <article className={`msg answer${fa ? ' fa-text fa' : ''}${column ? ' col' : ''}${picked ? ' picked' : ''}`} data-id={m.id} dir={fa ? 'rtl' : 'ltr'} onClick={onPick}>
+      {column && <header className="col-head"><Logo id={meta.model ?? ''} size={15} /><b>{meta.modelName}</b>{picked && <em>Chat continues from here</em>}</header>}
+      <Work m={m} live={live} writing={writing} fa={fa} />
+      <div className="answer-body">{parts.map((s, i) => <Guard small key={i}>{(() => {
+        if (s.type === 'text') return <Prose key={i} text={s.text} live={live && i === parts.length - 1} />;
+        if (s.type === 'ui') return <Live key={i} code={s.code} streaming={s.open} onAsk={ask} {...(meta.ui?.[s.index] && { initial: meta.ui[s.index] })} onState={(v) => { if (!live) saveUi(m, s.index, v); }} />;
+        if (s.type === 'component') return <Saved key={i} index={s.index} code={s.code} open={s.open} messageId={m.id} onAsk={ask} />;
+        return <Custom key={i} kind={s.type} code={s.code} title={s.title} open={s.open} index={s.index} fa={fa} messageId={m.id} onAsk={ask} />;
+      })()}</Guard>)}</div>
+      {live && writing && !making && <div className="writing"><Thinker mood="writing" size={17} /><span>{fa ? (building ? 'در حال ساخت رابط' : 'در حال نوشتن') : building ? 'Building the interface' : 'Writing'}</span></div>}
+      {!live && meta.status === 'error' && <Trouble m={m} retry={() => retry()} />}
+      {!live && meta.status === 'stopped' && <p className="stopped">Stopped. <button type="button" onClick={() => retry()}>Answer again</button></p>}
+      {!live && meta.status !== 'error' && <div className="acts">
+        <Versions m={m} all={versions} /><CopyBtn text={() => readable(text)} /><Speak text={() => readable(text)} />
+        <Pop width={290} button={({ toggle, ref }) => <IconBtn label="Answer again" side="bottom" onClick={toggle} ><span ref={ref} className="anchor"><RotateCcw /></span></IconBtn>}>{(close) => <><Item icon={<RotateCcw />} onClick={() => { close(); retry(); }}>Same model again</Item><h6>Or with another model</h6><div className="pop-scroll">{models.filter((x) => x.id !== meta.model && !hidden.includes(x.id)).map((x) => <Item key={x.id} icon={<Logo id={x.id} size={16} />} onClick={() => { close(); retry(x.id); }}>{x.name}</Item>)}</div></>}</Pop>
+        {!temp && <IconBtn label="Branch into a new chat" side="bottom" onClick={() => void fork(m.threadId, m.id)}><GitFork /></IconBtn>}
+        <Pop width={230} button={({ toggle, ref }) => <IconBtn label="More" side="bottom" onClick={toggle}><span ref={ref} className="anchor"><MoreHorizontal /></span></IconBtn>}>{(close) => <>
+          <Item icon={<Copy />} onClick={() => { close(); void copyText(text).then(() => toast('Copied with all code')); }}>Copy source</Item>
+          <Item icon={<BookmarkPlus />} onClick={() => { close(); const t = String(getSelection() ?? '').trim() || prompt('What should the assistant remember in every chat?'); if (t) void saveList('memories', '/memories', 'POST', { text: t }).then((ok) => ok && toast('Remembered')); }}>Remember something</Item>
+          <Item icon={<Trash2 />} danger onClick={() => { close(); void deleteMessage(m); }}>Delete this answer</Item></>}</Pop>
+        {showMeta && <small className="meta" dir="ltr">{!column && <><Logo id={meta.model ?? ''} size={12} />{meta.modelName}</>}{meta.effort && <span>{EFFORTS[meta.effort]} thinking</span>}{meta.finishedAt && meta.startedAt && <span>{secs(meta.finishedAt - meta.startedAt)}</span>}{!!meta.output && <span>{meta.output.toLocaleString('en')} tokens</span>}</small>}
+      </div>}
+      {last && !live && !column && !!meta.followups?.length && <div className="followups">{meta.followups.map((f, i) => <motion.button type="button" key={f} dir="auto" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.42, ease, delay: i * 0.07 }} onClick={() => ask(f)}><CornerDownRight />{f}</motion.button>)}</div>}
+    </article>
+  );
+});
