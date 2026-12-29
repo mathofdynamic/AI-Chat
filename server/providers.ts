@@ -8,6 +8,7 @@ import { createClaudeCode } from 'ai-sdk-provider-claude-code';
 import { createCodexAppServer } from 'ai-sdk-provider-codex-cli';
 import type { LanguageModel } from 'ai';
 import type { Connection, Effort, ModelInfo } from '../shared/types';
+import { claudeSignIn } from './claude-sign-in';
 import { DATA_DIR, getEndpoints } from './db';
 
 const exec = promisify(execFile);
@@ -82,6 +83,7 @@ export function resolveModel(id: string, o: ModelOptions = {}): LanguageModel {
   if (info.provider === 'claude') {
     return claude(name, {
       ...(CLAUDE && { pathToClaudeCodeExecutable: CLAUDE }),
+      env: claudeSignIn(),
       cwd: WORKDIR, logger: quiet, settingSources: [], strictMcpConfig: true, persistSession: false, includePartialMessages: true,
       tools: o.search ? ['WebSearch', 'WebFetch'] : [],
       allowedTools: o.search ? ['WebSearch', 'WebFetch'] : [],

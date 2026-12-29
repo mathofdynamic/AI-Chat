@@ -5,6 +5,7 @@ import { sample, samples } from '../src/genui/samples';
 import { sampleFa, samplesFa } from '../src/genui/samples.fa';
 import { isRtl } from '../src/genui/kit';
 import { readable, segments } from '../src/lib/segments';
+import { signInFrom } from '../server/claude-sign-in';
 
 const parser = createParser(library.toJSONSchema(), library.root);
 describe('components', () => {
@@ -45,4 +46,11 @@ describe('segments', () => {
     expect(segments(`${f}${'`'}md\n${f}react\nx\n${f}\n${f}${'`'}`, false).map((x) => x.type)).toEqual(['text']);
   });
   it('copies interfaces as words', () => { expect(readable(`${f}openui-lang\nroot = Col([Title("Hello there", "lg")])\n${f}`)).toBe('Hello there'); });
+});
+describe('Claude sign-in', () => {
+  it('takes only the sign-in from the settings file', () => {
+    expect(signInFrom(JSON.stringify({ hooks: {}, env: { ANTHROPIC_AUTH_TOKEN: 'a', ANTHROPIC_BASE_URL: 'https://b.test', MCP_TIMEOUT: '5', DISABLE_TELEMETRY: '1', ANTHROPIC_API_KEY: '' } }))).toEqual({ ANTHROPIC_AUTH_TOKEN: 'a', ANTHROPIC_BASE_URL: 'https://b.test' });
+    expect(signInFrom('not json')).toEqual({});
+    expect(signInFrom('{}')).toEqual({});
+  });
 });
