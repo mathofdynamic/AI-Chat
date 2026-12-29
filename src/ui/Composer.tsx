@@ -7,6 +7,10 @@ import { ease, IconBtn, Item, Logo, Pop, Segmented, Switch, useMedia } from './b
 import { getUpload, progressOf, retryUpload, settled, useUploads } from '../lib/uploads';
 import { Editor, plain, toContent, uploadIds, type EditorHandle, type Piece } from './Editor';
 import { pluck } from './Weave';
+import { KIND, type FileKind, type FileMeta } from '../../shared/files';
+import { KindIcon } from '../files/Work';
+import { importHere } from '../files/Files';
+import { OFFICE } from '../files/import';
 
 export const EFFORTS: Record<Effort, string> = { low: 'Light', medium: 'Normal', high: 'Deep', xhigh: 'Deeper', max: 'Maximum' };
 export const LEVELS: Record<UiLevel, [string, string]> = { off: ['Text only', 'Plain written answers'], auto: ['Automatic', 'Interactive when it helps'], rich: ['Always interactive', 'Charts, tools and cards wherever possible'] };
@@ -56,7 +60,7 @@ const drafts = new Map<string, Piece[]>();
 export interface ComposerProps { threadId?: string; projectId?: string | null; temporary?: boolean; parentId: string | null; running?: string[]; quote?: string | null; clearQuote?: () => void; autoFocus?: boolean; placeholder?: string; rtl?: boolean }
 export function Composer({ threadId, projectId, temporary, parentId, running = [], quote, clearQuote, autoFocus, placeholder, rtl }: ComposerProps) {
   const key = threadId ?? projectId ?? 'new', editor = useRef<EditorHandle>(null), file = useRef<HTMLInputElement>(null), cancel = useRef(false);
-  const [pieces, setPieces] = useState<Piece[]>(() => drafts.get(key) ?? []), [busy, setBusy] = useState<'' | 'files' | 'sending'>(''), [drag, setDrag] = useState(false), [at, setAt] = useState(0);
+  const [pieces, setPieces] = useState<Piece[]>(() => drafts.get(key) ?? []), [busy, setBusy] = useState<'' | 'files' | 'sending'>(''), [drag, setDrag] = useState(false), [at, setAt] = useState(0), [make, setMake] = useState<FileKind | null>(null), [works, setWorks] = useState<FileMeta[]>([]), [opening, setOpening] = useState(0);
   const sendKey = useApp((s) => s.settings.sendKey), search = useApp((s) => s.search), ui = useApp((s) => s.ui), style = useApp((s) => s.style), own = useApp((s) => s.styles), prompts = useApp((s) => s.prompts), dir = useApp((s) => s.settings.direction);
   const phone = useMedia('(max-width: 720px)'), styles = useMemo(() => [...BUILTIN_STYLES, ...own], [own]);
   const canSearch = useApp((s) => s.models.some((m) => s.picks.includes(m.id) && m.search)), model = useApp((s) => (s.picks.length > 1 ? `${s.picks.length} models` : s.models.find((m) => m.id === s.picks[0])?.name));
@@ -77,9 +81,11 @@ export function Composer({ threadId, projectId, temporary, parentId, running = [
     return () => removeEventListener('composer-fill', fill);
   }, []);
 
+  // Word, Excel and PowerPoint files become files of the app, attached to this message. Everything else goes into the text.
+  const take = (list: Iterable<File>, at?: { x: number; y: number }) => { const l = [...list], office = l.filter((f) => OFFICE.test(f.name) && !/\.(csv|tsv)$/i.test(f.name)), rest = l.filter((f) => !office.includes(f)); if (rest.length) editor.current?.addFiles(rest, at); for (const f of office) { setOpening((n) => n + 1); void importHere(f, projectId ?? null).then((m) => { if (m) setWorks((w) => [...w, m]); setOpening((n) => n - 1); }); } };
   const submit = async () => {
     const now = editor.current!.read(), files = uploadIds(now);
-    if ((!plain(now).trim() && now.every((p) => p.type === 'text')) || busy || running.length) return;
+    if ((!plain(now).trim() && now.every((p) => p.type === 'text')) || busy || running.length || opening) return;
     cancel.current = false;
     if (files.some((i) => getUpload(i)?.state !== 'done')) {
       files.forEach(retryUpload);
@@ -88,19 +94,20 @@ export function Composer({ threadId, projectId, temporary, parentId, running = [
       if (!ok) { setBusy(''); if (!cancel.current) toast('A file did not arrive, so nothing was sent. Click the file to try again.', { tone: 'bad' }); return; }
     }
     setBusy('sending'); pluck(1);
-    const t = await send({ ...(threadId && { threadId }), projectId: projectId ?? null, temporary: !!temporary, parentId, content: toContent(now), ...(quote && { extraParts: [{ type: 'data-quote', data: { text: quote } }] }) });
+    const t = await send({ ...(threadId && { threadId }), projectId: projectId ?? null, temporary: !!temporary, parentId, content: toContent(now), ...((quote || works.length > 0) && { extraParts: [...(quote ? [{ type: 'data-quote', data: { text: quote } }] : []), ...works.map((w) => ({ type: 'data-work', data: { id: w.id, title: w.title, kind: w.kind } }))] }), ...(make && { make }) });
     setBusy('');
     if (!t) return;
-    drafts.delete(key); editor.current?.write([]); clearQuote?.();
+    drafts.delete(key); editor.current?.write([]); clearQuote?.(); setMake(null); setWorks([]);
     if (!threadId) go(`/c/${t.id}`);
   };
   const use = (body: string) => editor.current?.text(body);
   const ready = pieces.some((p) => p.type !== 'text' || p.text.trim());
-  const ask = placeholder ?? (rtl ? `پاسخ به ${model ?? 'دستیار'}` : threadId ? `Reply to ${model ?? 'the assistant'}` : `Ask ${model ?? 'anything'}`);
+  const ask = placeholder ?? (make ? { doc: 'What should the document be about?', sheet: 'What should the spreadsheet work out or keep track of?', deck: 'What is the presentation about, and who will see it?' }[make] : rtl ? `پاسخ به ${model ?? 'دستیار'}` : threadId ? `Reply to ${model ?? 'the assistant'}` : `Ask ${model ?? 'anything'}`);
   return (
-    <div className={`composer${drag ? ' drag' : ''}${busy ? ' busy' : ''}`} onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false); }} onDropCapture={() => setDrag(false)} onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); editor.current?.addFiles(e.dataTransfer.files); } }}>
+    <div className={`composer${drag ? ' drag' : ''}${busy ? ' busy' : ''}`} onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false); }} onDropCapture={(e) => { setDrag(false); if ([...e.dataTransfer.files].some((f) => OFFICE.test(f.name) && !/\.(csv|tsv)$/i.test(f.name))) { e.preventDefault(); e.stopPropagation(); take(e.dataTransfer.files, { x: e.clientX, y: e.clientY }); } }} onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); take(e.dataTransfer.files); } }}>
       <AnimatePresence>{found.length > 0 && <motion.div className="slash glass" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { duration: 0.25, ease } }} exit={{ opacity: 0, transition: { duration: 0.12 } }}><h6>Saved prompts</h6>{found.map((p, i) => <Item key={p.id} className={`item${i === at ? ' at' : ''}`} icon={<BookMarked />} note={p.body.slice(0, 80)} onPointerEnter={() => setAt(i)} onClick={() => use(p.body)}>{p.title}</Item>)}</motion.div>}</AnimatePresence>
       <AnimatePresence initial={false}>{quote && <motion.div className="chips" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.28, ease }}><div className="chip quote"><Quote /><span dir="auto">{quote}</span><button type="button" aria-label="Remove quote" onClick={clearQuote}><X /></button></div></motion.div>}</AnimatePresence>
+      <AnimatePresence initial={false}>{(make || works.length > 0 || opening > 0) && <motion.div className="chips" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.28, ease }}>{make && <div className="chip file"><KindIcon kind={make} /><span>New {KIND[make].name.toLowerCase()}</span><button type="button" aria-label="Do not make a file" onClick={() => setMake(null)}><X /></button></div>}{works.map((w) => <div key={w.id} className="chip file"><KindIcon kind={w.kind} /><span dir="auto">{w.title}</span><button type="button" aria-label={`Remove ${w.title}`} onClick={() => setWorks(works.filter((x) => x.id !== w.id))}><X /></button></div>)}{opening > 0 && <div className="chip file"><span className="shimmer">Opening the file</span></div>}</motion.div>}</AnimatePresence>
       <Editor ref={editor} label="Message" placeholder={ask} dir={dir} rtl={!!rtl} locked={!!busy} initial={pieces} onChange={(p) => { setPieces(p); drafts.set(key, p); setAt(0); pluck(0.5); }}
         onKeyDown={(e) => {
           if (found.length) {
@@ -110,9 +117,10 @@ export function Composer({ threadId, projectId, temporary, parentId, running = [
           if (e.key === 'Enter' && !e.shiftKey && (e.ctrlKey || e.metaKey || (sendKey === 'enter' && !phone))) { e.preventDefault(); void submit(); }
         }} />
       <div className="tools">
-        <input ref={file} type="file" multiple hidden onChange={(e) => { editor.current?.addFiles([...e.target.files!]); e.target.value = ''; }} />
+        <input ref={file} type="file" multiple hidden onChange={(e) => { take([...e.target.files!]); e.target.value = ''; }} />
         <Pop up width={250} button={({ toggle, ref, open }) => <Tool ref={ref} icon={<Plus />} label="Add" open={open} aria-label="Add files and more" aria-expanded={open} onClick={toggle} />}>{(close) => <>
-          <Item icon={<Paperclip />} note="Goes in where your cursor is" onClick={() => { close(); file.current?.click(); }}>Add files or pictures</Item>
+          <Item icon={<Paperclip />} note="Pictures, text, Word, Excel, PowerPoint" onClick={() => { close(); file.current?.click(); }}>Add files or pictures</Item>
+          <h6>Make</h6>{(['doc', 'sheet', 'deck'] as FileKind[]).map((k) => <Item key={k} icon={<KindIcon kind={k} />} on={make === k} onClick={() => { close(); setMake(make === k ? null : k); setTimeout(() => editor.current?.focus(), 60); }}>{KIND[k].name}</Item>)}<hr />
           <Item icon={<BookMarked />} note={prompts.length ? 'Or type / in an empty message' : 'Save the ones you use often'} onClick={() => { close(); if (prompts.length) use('/'); else go('/settings/prompts'); }}>Saved prompts</Item>
           <Item icon={<Settings2 />} onClick={() => { close(); go('/settings/assistant'); }}>Your instructions</Item></>}</Pop>
         <Tool icon={<Globe />} label={search ? 'Search on' : 'Search'} on={search} aria-label="Search the web" aria-pressed={search} disabled={!canSearch} onClick={() => set({ search: !search })} />

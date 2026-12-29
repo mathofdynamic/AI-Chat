@@ -143,7 +143,7 @@ export function Custom({ kind, code, title, open, props, messageId, index, fa, o
   const [error, setError] = useState<string | null>(null), big = useApp((s) => s.canvas?.messageId === messageId && s.canvas.index === index);
   const name = title || (kind === 'react' ? 'Custom component' : kind === 'svg' ? 'Drawing' : 'Page');
   const item = { kind, title: name, code, messageId, index, open, ...(props && { props }) };
-  const show = (tab?: 'code') => set({ canvas: { ...item, ...(tab && { tab }) } });
+  const show = (tab?: 'code') => set({ work: null, canvas: { ...item, ...(tab && { tab }) } });
   // The runtime is fetched while the code is still being written, so it is there when the code is done.
   useEffect(() => { if (kind === 'react') void sandboxKit().catch(() => {}); }, [kind]);
   // An open side panel follows the code as it is written.

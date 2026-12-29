@@ -10,13 +10,17 @@ import type { ChatMessage } from '../../shared/types';
 import { copyText, isRtl, rtlText } from '../genui/kit';
 import { Custom, Live, Saved } from '../genui/Live';
 import { readable, segments } from '../lib/segments';
-import { deleteMessage, fork, go, saveList, saveUi, send, showVersion, toast, useApp } from '../lib/store';
+import { deleteMessage, fork, go, saveList, saveUi, send, set, showVersion, toast, useApp } from '../lib/store';
 import { Btn, ease, IconBtn, Item, Logo, Pop } from './base';
 import { settled } from '../lib/uploads';
 import { EFFORTS } from './Composer';
 import { Editor, fromParts, toContent, uploadIds, type EditorHandle } from './Editor';
 import { Guard } from './Guard';
 import { Thinker, type Mood } from './Thinker';
+import { EditCard, FileCard, SuggestCard } from '../files/Cards';
+import { createFile } from '../files/state';
+import { KindIcon } from '../files/Work';
+import { readDoc } from '../../shared/files';
 
 const plugins = { code: codePlugin, math, mermaid };
 export const Prose = memo(function Prose({ text, live }: { text: string; live?: boolean }) {
@@ -93,13 +97,13 @@ function Lightbox({ src, name, onClose }: { src: string | null; name: string; on
 }
 export const UserMessage = memo(function UserMessage({ m, versions, busy }: { m: ChatMessage; versions: ChatMessage[]; busy: boolean }) {
   const [edit, setEdit] = useState(false), [sending, setSending] = useState(false), [zoom, setZoom] = useState<{ src: string; name: string } | null>(null), editor = useRef<EditorHandle>(null), dir = useApp((s) => s.settings.direction);
-  const body = m.parts.filter((p) => p.type === 'text' || p.type === 'file' || p.type === 'data-file'), text = body.filter((p) => p.type === 'text').map((p) => p.text).join(''), quote = m.parts.find((p) => p.type === 'data-quote'), form = m.parts.find((p) => p.type === 'data-form');
+  const body = m.parts.filter((p) => p.type === 'text' || p.type === 'file' || p.type === 'data-file'), text = body.filter((p) => p.type === 'text').map((p) => p.text).join(''), quote = m.parts.find((p) => p.type === 'data-quote'), form = m.parts.find((p) => p.type === 'data-form'), works = m.parts.filter((p) => p.type === 'data-work');
   const pictures = !text.trim() && body.every((p) => p.type === 'file' && p.mediaType.startsWith('image/'));
   const save = async () => {
     const now = editor.current!.read();
     if (sending || now.every((p) => p.type === 'text' && !p.text.trim())) return;
     setSending(true);
-    if (await settled(uploadIds(now), () => false)) { setEdit(false); await send({ threadId: m.threadId, parentId: m.parentId, content: toContent(now), extraParts: [quote, form].filter(Boolean) }); } else toast('A file did not arrive. Click it to try again.', { tone: 'bad' });
+    if (await settled(uploadIds(now), () => false)) { setEdit(false); await send({ threadId: m.threadId, parentId: m.parentId, content: toContent(now), extraParts: [quote, form, ...works].filter(Boolean) }); } else toast('A file did not arrive. Click it to try again.', { tone: 'bad' });
     setSending(false);
   };
   const part = (p: any, i: number) => {
@@ -109,6 +113,7 @@ export const UserMessage = memo(function UserMessage({ m, versions, busy }: { m:
   };
   return (
     <motion.article className="msg user" data-id={m.id} initial={Date.now() - m.created < 3000 ? { opacity: 0, y: 26 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease }}>
+      {works.map((w) => <button type="button" key={w.data.id} className="fc-chip" onClick={() => set({ work: { id: w.data.id }, canvas: null })}><KindIcon kind={w.data.kind} /><span dir="auto">{w.data.title}</span></button>)}
       {quote && <blockquote dir="auto"><CornerDownRight />{quote.data.text}</blockquote>}
       {edit ? <div className="editing"><Editor ref={editor} label="Edit message" placeholder="" dir={dir} initial={fromParts(body)} locked={sending} onChange={() => {}} onKeyDown={(e) => { if (e.key === 'Escape') setEdit(false); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void save(); } }} /><footer><small>The old version stays. Switch with the arrows.</small><Btn onClick={() => setEdit(false)}>Cancel</Btn><Btn kind="main" disabled={sending} onClick={() => void save()}>Send</Btn></footer></div>
         : body.length > 0 && <div className={`bubble${pictures ? ' pictures' : ''}`} dir={dir}>{body.map(part)}</div>}
@@ -127,10 +132,10 @@ function Trouble({ m, retry }: { m: ChatMessage; retry: () => void }) {
 export const Answer = memo(function Answer({ m, versions, live, last, column, picked, onPick }: { m: ChatMessage; versions: ChatMessage[]; live: boolean; last: boolean; column?: boolean; picked?: boolean; onPick?: () => void }) {
   const models = useApp((s) => s.models), hidden = useApp((s) => s.settings.hiddenModels), showMeta = useApp((s) => s.settings.showMeta), temp = useApp((s) => !!s.threads.find((t) => t.id === m.threadId)?.temporary);
   const text = textOf(m), parts = useMemo(() => segments(text, live), [text, live]), writing = !!text.trim(), meta = m.metadata;
-  const retry = (model = meta.model!) => void send({ threadId: m.threadId, parentId: m.parentId, models: [model] });
+  const retry = (model = meta.model!) => void send({ threadId: m.threadId, parentId: m.parentId, models: [model], ...(meta.make && { make: meta.make }) });
   const ask = (t: string, form?: Record<string, unknown>) => { if (live) return; void send({ threadId: m.threadId, parentId: m.id, text: t, ...(form && { extraParts: [{ type: 'data-form', data: form }] }) }); };
   const asked = useApp((s) => s.messages[m.threadId]?.find((x) => x.id === m.parentId)), fa = rtlText(text) || (!text.trim() && !!asked && rtlText(textOf(asked))) || (!rtlText(text) && parts.every((s) => s.type !== 'text') && isRtl(text));
-  const open = parts[parts.length - 1], building = live && open && open.type !== 'text' && open.open, making = building && open.type !== 'ui';
+  const open = parts[parts.length - 1], building = live && open && open.type !== 'text' && open.open, making = building && open.type !== 'ui', offers = parts.length;
   return (
     <article className={`msg answer${fa ? ' fa-text fa' : ''}${column ? ' col' : ''}${picked ? ' picked' : ''}`} data-id={m.id} dir={fa ? 'rtl' : 'ltr'} onClick={onPick}>
       {column && <header className="col-head"><Logo id={meta.model ?? ''} size={15} /><b>{meta.modelName}</b>{picked && <em>Chat continues from here</em>}</header>}
@@ -138,8 +143,11 @@ export const Answer = memo(function Answer({ m, versions, live, last, column, pi
       <div className="answer-body">{parts.map((s, i) => <Guard small key={i}>{(() => {
         if (s.type === 'text') return <Prose key={i} text={s.text} live={live && i === parts.length - 1} />;
         if (s.type === 'ui') return <Live key={i} code={s.code} streaming={s.open} onAsk={ask} {...(meta.ui?.[s.index] && { initial: meta.ui[s.index] })} onState={(v) => { if (!live) saveUi(m, s.index, v); }} />;
+        if (s.type === 'file') return <FileCard key={i} s={s as any} m={m} live={live} fa={fa} />;
+        if (s.type === 'edit') return <EditCard key={i} s={s as any} m={m} live={live} fa={fa} />;
+        if (s.type === 'suggest') return <SuggestCard key={i} s={s as any} m={m} live={live || i < offers - 1} last={last} onMake={(kind, t) => void send({ threadId: m.threadId, parentId: m.id, text: t, make: kind })} />;
         if (s.type === 'component') return <Saved key={i} index={s.index} code={s.code} open={s.open} messageId={m.id} onAsk={ask} />;
-        return <Custom key={i} kind={s.type} code={s.code} title={s.title} open={s.open} index={s.index} fa={fa} messageId={m.id} onAsk={ask} />;
+        return <Custom key={i} kind={s.type as 'react'} code={s.code} title={s.title} open={s.open} index={s.index} fa={fa} messageId={m.id} onAsk={ask} />;
       })()}</Guard>)}</div>
       {live && writing && !making && <div className="writing"><Thinker mood="writing" size={17} /><span>{fa ? (building ? 'در حال ساخت رابط' : 'در حال نوشتن') : building ? 'Building the interface' : 'Writing'}</span></div>}
       {!live && meta.status === 'error' && <Trouble m={m} retry={() => retry()} />}
@@ -149,6 +157,7 @@ export const Answer = memo(function Answer({ m, versions, live, last, column, pi
         <Pop width={290} button={({ toggle, ref }) => <IconBtn label="Answer again" side="bottom" onClick={toggle} ><span ref={ref} className="anchor"><RotateCcw /></span></IconBtn>}>{(close) => <><Item icon={<RotateCcw />} onClick={() => { close(); retry(); }}>Same model again</Item><h6>Or with another model</h6><div className="pop-scroll">{models.filter((x) => x.id !== meta.model && !hidden.includes(x.id)).map((x) => <Item key={x.id} icon={<Logo id={x.id} size={16} />} onClick={() => { close(); retry(x.id); }}>{x.name}</Item>)}</div></>}</Pop>
         {!temp && <IconBtn label="Branch into a new chat" side="bottom" onClick={() => void fork(m.threadId, m.id)}><GitFork /></IconBtn>}
         <Pop width={230} button={({ toggle, ref }) => <IconBtn label="More" side="bottom" onClick={toggle}><span ref={ref} className="anchor"><MoreHorizontal /></span></IconBtn>}>{(close) => <>
+          <Item icon={<FileText />} onClick={() => { close(); const words = parts.filter((p) => p.type === 'text').map((p) => (p as any).text).join('\n\n') || readable(text), first = words.match(/^#+\s+(.+)$/m)?.[1] ?? (asked ? textOf(asked).slice(0, 70) : ''); void createFile({ title: first || 'From a chat', data: readDoc(words) }).then((f) => f && set({ work: { id: f.id }, canvas: null })); }}>Open as a document</Item>
           <Item icon={<Copy />} onClick={() => { close(); void copyText(text).then(() => toast('Copied with all code')); }}>Copy source</Item>
           <Item icon={<BookmarkPlus />} onClick={() => { close(); const t = String(getSelection() ?? '').trim() || prompt('What should the assistant remember in every chat?'); if (t) void saveList('memories', '/memories', 'POST', { text: t }).then((ok) => ok && toast('Remembered')); }}>Remember something</Item>
           <Item icon={<Trash2 />} danger onClick={() => { close(); void deleteMessage(m); }}>Delete this answer</Item></>}</Pop>

@@ -6,6 +6,7 @@ import type {
   ChatMessage, CustomComponent, MemoryItem, Project, ProjectFile, SavedPrompt, SearchHit, Settings, Style, Thread,
 } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
+import { readable } from '../src/lib/segments';
 
 /** Chats live on the SSD in the user's data folder, never inside the source tree. */
 /** The folder kept its first name when the app was renamed, so nobody's chats have to move. */
@@ -52,14 +53,30 @@ CREATE TABLE IF NOT EXISTS usage (
   day TEXT NOT NULL, model TEXT NOT NULL, messages INTEGER NOT NULL DEFAULT 0, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, model)
 );
+CREATE TABLE IF NOT EXISTS files (
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, data TEXT NOT NULL,
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
+  temporary INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS file_versions (
+  id TEXT PRIMARY KEY, file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, data TEXT NOT NULL, note TEXT NOT NULL, by TEXT NOT NULL, created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS file_versions_file ON file_versions(file_id);
+CREATE TABLE IF NOT EXISTS file_comments (
+  id TEXT PRIMARY KEY, file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  anchor TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL, version_before TEXT, created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS file_comments_file ON file_comments(file_id);
+DELETE FROM files WHERE temporary = 1;
 DELETE FROM threads WHERE temporary = 1;
 DELETE FROM search WHERE thread_id NOT IN (SELECT id FROM threads);
 `);
 
 type Row = Record<string, any>;
-const all = (sql: string, ...p: SQLInputValue[]) => db.prepare(sql).all(...p) as Row[];
-const one = (sql: string, ...p: SQLInputValue[]) => db.prepare(sql).get(...p) as Row | undefined;
-const run = (sql: string, ...p: SQLInputValue[]) => db.prepare(sql).run(...p);
+export const all = (sql: string, ...p: SQLInputValue[]) => db.prepare(sql).all(...p) as Row[];
+export const one = (sql: string, ...p: SQLInputValue[]) => db.prepare(sql).get(...p) as Row | undefined;
+export const run = (sql: string, ...p: SQLInputValue[]) => db.prepare(sql).run(...p);
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 export const newId = () => {
@@ -162,7 +179,7 @@ export const threads = {
 const toMessage = (r: Row): ChatMessage => ({
   id: r.id, threadId: r.thread_id, parentId: r.parent_id, role: r.role, parts: JSON.parse(r.parts), metadata: JSON.parse(r.metadata), created: r.created,
 });
-const plain = (parts: any[]) => parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+const plain = (parts: any[]) => parts.filter((p) => p.type === 'text').map((p) => (/^ {0,3}```(document|spreadsheet|presentation|edit|suggest)/m.test(p.text) ? readable(p.text) : p.text)).join('\n');
 export const messages = {
   list: (threadId: string) => all('SELECT * FROM messages WHERE thread_id = ? ORDER BY created, rowid', threadId).map(toMessage),
   get: (id: string) => { const r = one('SELECT * FROM messages WHERE id = ?', id); return r && toMessage(r); },
@@ -205,11 +222,11 @@ const uploadId = (url: unknown) => String(url).match(/^\/api\/uploads\/([a-z0-9]
 export const uploads = {
   save(bytes: Uint8Array) { const id = newId(); writeFileSync(join(UPLOADS, id), bytes, { mode: 0o600 }); return `/api/uploads/${id}`; },
   read(url: unknown): Buffer | undefined { const id = uploadId(url); try { return id ? readFileSync(join(UPLOADS, id)) : undefined; } catch { return undefined; } },
-  /** Removes files that no message uses, once they are a day old. */
+  /** Removes files that no message, document or older version uses, once they are a day old. */
   sweep() {
     for (const id of readdirSync(UPLOADS)) {
       if (Date.now() - statSync(join(UPLOADS, id)).mtimeMs < 86_400_000) continue;
-      if (!one("SELECT 1 FROM messages WHERE parts LIKE '%/api/uploads/' || ? || '%' LIMIT 1", id)) unlinkSync(join(UPLOADS, id));
+      if (!one("SELECT 1 FROM messages WHERE parts LIKE '%/api/uploads/' || ? || '%' LIMIT 1", id) && !one("SELECT 1 FROM files WHERE data LIKE '%/api/uploads/' || ? || '%' UNION ALL SELECT 1 FROM file_versions WHERE data LIKE '%/api/uploads/' || ? || '%' LIMIT 1", id, id)) unlinkSync(join(UPLOADS, id));
     }
   },
 };

@@ -1,6 +1,6 @@
 /** Finds class names that are both a component of their own (".empty { … }") and a state of another one (".editor.empty"). Such pairs leak styles into each other. */
 import { readFileSync } from 'node:fs';
-const css = ['src/app.css', 'src/genui/genui.css'].map((f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = ['src/app.css', 'src/genui/genui.css', 'src/files/files.css'].map((f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
 const alone = new Set(), state = new Map();
 for (const m of css.matchAll(/(?:^|[{}])\s*([^{}@]+)\{/g)) for (const sel of m[1].split(',').map((s) => s.trim())) {
   const solo = sel.match(/^\.([\w-]+)(?::[\w-]+(?:\([^)]*\))?)*$/);

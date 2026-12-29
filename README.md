@@ -40,6 +40,16 @@ Ask about your numbers and get charts, not a paragraph about charts. The model p
 </tr>
 </table>
 
+### Real documents, spreadsheets and presentations
+
+Tell the assistant what you need, and it decides whether an answer is enough or a real file would serve you better. "Write a birthday text" stays in the chat. "I have to present our results on Monday" becomes a presentation. When a conversation grows into something you will need later, it offers to make the file, once, with the reason.
+
+- **Edit everything yourself.** Documents with real pages, tables, charts and pictures. Spreadsheets with working formulas, drop-downs, sorting, charts and highlights. Slides you can move, resize and restyle, with speaker notes and a full-screen show.
+- **Point at what should change.** Select words, cells or a part of a slide, or draw a box around an area, and write what you want. Only that part changes, and one click takes it back.
+- **Bring your own files.** Open Word, Excel, PowerPoint, CSV and Markdown files, or attach them to a message.
+- **Take them with you.** Download as `.docx`, `.xlsx`, `.pptx`, CSV or PDF. Charts in Excel and PowerPoint stay real charts.
+- **Nothing gets lost.** Every version is kept, and you can keep typing while the AI works on another part.
+
 ### Tools written for you
 
 If nothing ready-made fits, the model writes its own React component. Open it at full size, read or copy the code, and save the good ones: every model can use them again by name.

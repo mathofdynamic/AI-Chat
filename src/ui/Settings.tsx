@@ -9,7 +9,7 @@ import { EFFORTS, LEVELS } from './Composer';
 import { Row } from './Sidebar';
 import { Thinker } from './Thinker';
 
-const TABS = [['look', 'Appearance', Palette], ['assistant', 'Assistant', Sparkles], ['interfaces', 'Interactive answers', LayoutDashboard], ['models', 'Models and sign-in', Plug], ['prompts', 'Saved prompts', BookMarked], ['usage', 'Usage', ChartNoAxesColumn], ['keys', 'Shortcuts', Keyboard], ['data', 'Data', Database]] as const;
+const TABS = [['look', 'Appearance', Palette], ['assistant', 'Assistant', Sparkles], ['interfaces', 'Files and interfaces', LayoutDashboard], ['models', 'Models and sign-in', Plug], ['prompts', 'Saved prompts', BookMarked], ['usage', 'Usage', ChartNoAxesColumn], ['keys', 'Shortcuts', Keyboard], ['data', 'Data', Database]] as const;
 const Line = ({ label, note, children }: { label: string; note?: ReactNode; children: ReactNode }) => <div className="set-line"><div><b>{label}</b>{note && <small>{note}</small>}</div>{children}</div>;
 const Group = ({ title, note, children, action }: { title: string; note?: string; children: ReactNode; action?: ReactNode }) => <section className="set-group"><header><div><h3>{title}</h3>{note && <p>{note}</p>}</div>{action}</header><div className="set-box">{children}</div></section>;
 /** A text field that saves itself shortly after typing stops. */
@@ -52,7 +52,7 @@ function Assistant() {
 
 function Interfaces() {
   const s = useApp((x) => x.settings);
-  return <><Group title="How answers look" note="The default for new chats. Change it for one message in the message box."><div className="styles three">{(Object.keys(LEVELS) as UiLevel[]).map((l) => <button type="button" key={l} aria-pressed={s.ui === l} className={s.ui === l ? 'on' : ''} onClick={() => { saveSettings({ ui: l }); set({ ui: l }); }}><b>{LEVELS[l][0]}{s.ui === l && <Check />}</b><small>{LEVELS[l][1]}</small></button>)}</div></Group>
+  return <><Group title="Documents, spreadsheets and presentations" note="The assistant notices when you need a real file, not only an answer."><div className="styles three">{([['auto', 'Make it for me', 'Creates the file when it is clearly needed, and suggests one when it would help'], ['ask', 'Ask me first', 'Only suggests, unless you ask for a file yourself'], ['off', 'Never', 'You can still start one from the + menu']] as const).map(([k, l, n]) => <button type="button" key={k} aria-pressed={s.files === k} className={s.files === k ? 'on' : ''} onClick={() => saveSettings({ files: k })}><b>{l}{s.files === k && <Check />}</b><small>{n}</small></button>)}</div></Group><Group title="How answers look" note="The default for new chats. Change it for one message in the message box."><div className="styles three">{(Object.keys(LEVELS) as UiLevel[]).map((l) => <button type="button" key={l} aria-pressed={s.ui === l} className={s.ui === l ? 'on' : ''} onClick={() => { saveSettings({ ui: l }); set({ ui: l }); }}><b>{LEVELS[l][0]}{s.ui === l && <Check />}</b><small>{LEVELS[l][1]}</small></button>)}</div></Group>
     <Group title="Components"><Line label="Ready-made components" note={s.disabledComponents.length ? `${s.disabledComponents.length} switched off` : 'All switched on'}><Btn onClick={() => go('/components')}>Open the library</Btn></Line><Line label="Custom React components" note="Lets the model write its own when nothing ready-made fits. They run sealed off, with no network and no access to your chats."><Switch label="Custom React" on={s.customReact} onChange={(customReact) => saveSettings({ customReact })} /></Line></Group></>;
 }
 

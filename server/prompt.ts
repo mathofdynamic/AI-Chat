@@ -2,6 +2,8 @@ import { additionalRules, examples } from '@openuidev/intelligent-ui-library';
 import { ownNames, library, ownExamples, ownRules } from '../src/genui/library';
 import { BUILTIN_STYLES, type Settings, type UiLevel } from '../shared/types';
 import { components, memories, projects, styles } from './db';
+import { filesPrompt } from './file-prompt';
+import type { FileKind } from '../shared/files';
 
 const cache = new Map<string, string>();
 /** The UI language reference: 50+ building blocks from OpenUI plus this app's own components. */
@@ -30,7 +32,7 @@ const LEVEL: Record<Exclude<UiLevel, 'off'>, string> = {
   rich: `The user prefers interfaces. Answer with an interface whenever the content has any structure at all (options, steps, facts, numbers, dates, comparisons, plans, explanations with parts). Only small talk, pure writing tasks and one-line answers stay as plain Markdown.`,
 };
 
-export function systemPrompt(o: { settings: Settings; style: string; ui: UiLevel; projectId: string | null; temporary: boolean; search: boolean; modelName: string }) {
+export function systemPrompt(o: { settings: Settings; style: string; ui: UiLevel; projectId: string | null; temporary: boolean; search: boolean; modelName: string; make?: FileKind | undefined; declined: string[]; suggested: boolean }) {
   const { settings: s } = o;
   const out: string[] = [];
   const now = new Date();
@@ -42,7 +44,7 @@ Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', mo
 - Lead with the answer. Use Markdown with headings, lists and tables only where they help. Math goes in $$…$$. Diagrams can use a \`\`\`mermaid block.
 - Never use emoji unless the user does.
 - Say so when you are not sure. Never invent facts, sources, quotes or links.${o.search ? '\n- Search when the answer depends on current or checkable facts, and link the pages you used inline.' : ''}
-- You produce text and interfaces, never image files.`);
+- You produce text${s.files !== 'off' || o.make ? ', files' : ''} and interfaces, never image files.`);
 
   const style = [...BUILTIN_STYLES, ...styles.list()].find((x) => x.id === o.style);
   if (style?.instructions) out.push(`# Style: ${style.name}\n${style.instructions}`);
@@ -58,6 +60,8 @@ Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', mo
   }
   const project = o.projectId ? projects.get(o.projectId) : undefined;
   if (project) out.push(`# Project: ${project.name}\n${[project.description, project.instructions].filter(Boolean).join('\n\n') || 'This conversation belongs to this project.'}`);
+
+  if (s.files !== 'off' || o.make) out.push(filesPrompt({ mode: s.files, make: o.make, declined: o.declined, suggested: o.suggested }));
 
   if (o.ui !== 'off') {
     out.push(`# Interfaces in your answers
@@ -95,7 +99,7 @@ ${own.map((c) => `- ${c.name}: ${c.description || 'no description'} Example prop
     out.push(`# Reminder
 The openui-lang rules above apply only inside \`\`\`openui-lang fences. Your answer as a whole is Markdown in the user's language, and interface text is in the user's language too. Inside interfaces write numbers with the digits 0-9 in every language, so they match the numbers the components draw.`);
   } else {
-    out.push('Answer in Markdown only. The user has switched interfaces off.');
+    out.push(`Answer in Markdown only${s.files !== 'off' || o.make ? ', apart from files' : ''}. The user has switched interfaces off.`);
   }
   return out.join('\n\n');
 }

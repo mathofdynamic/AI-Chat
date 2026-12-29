@@ -10,9 +10,11 @@ import { compress } from 'hono/compress';
 import { streamSSE } from 'hono/streaming';
 import type { SendRequest, Thread } from '../shared/types';
 import {
-  components, getEndpoints, getSettings, memories, messages, newId, projects, prompts, saveEndpoints, saveSettings, search, styles, threads, uploads, usage,
+  components, run, getEndpoints, getSettings, memories, messages, newId, projects, prompts, saveEndpoints, saveSettings, search, styles, threads, uploads, usage,
 } from './db';
 import { allRunning, emit, follow, onEvent, repairInterrupted, RequestError, retitle, running, send, stop } from './generate';
+import { carryOut, checkedFile, comments, files, repairFiles, stopFile } from './files';
+import { emptyFile, type Anchor, type FileKind } from '../shared/files';
 import { cancelCodexLogin, closeProviders, connections, forgetConnections, listModels, loginState, startCodexLogin } from './providers';
 
 (globalThis as any).AI_SDK_LOG_WARNINGS = false;
@@ -112,6 +114,7 @@ api.patch('/threads/:id', async (c) => {
   if (allowed.title !== undefined) allowed.titleSource = 'user';
   const thread = threads.update(c.req.param('id'), allowed);
   if (!thread) return c.json({ error: 'This conversation no longer exists.' }, 404);
+  if (p.temporary === false) { run('UPDATE files SET temporary = 0 WHERE thread_id = ?', thread.id); }
   if (p.temporary === false) messages.list(thread.id).forEach((m) => messages.save(m)); // now searchable
   emit({ type: 'thread', thread });
   return c.json(thread);
@@ -146,8 +149,9 @@ api.post('/threads/:id/fork', async (c) => {
 api.patch('/messages/:id', async (c) => {
   const m = messages.get(c.req.param('id'));
   if (!m) return c.json({ error: 'Message not found.' }, 404);
-  const { ui } = await body(c);
+  const { ui, suggest } = await body(c);
   if (ui) m.metadata.ui = { ...m.metadata.ui, ...ui };
+  if (suggest) { m.metadata.suggest = { ...m.metadata.suggest, ...suggest }; emit({ type: 'message', message: m }); }
   messages.save(m, threads.get(m.threadId)?.temporary);
   return c.json({ ok: true });
 });
@@ -161,6 +165,42 @@ api.delete('/messages/:id', (c) => {
   return c.json({ removed, leaf: threads.get(thread.id)!.leaf });
 });
 api.get('/search', (c) => c.json(search(c.req.query('q') ?? '')));
+
+/* documents, spreadsheets and presentations */
+const gone = (c: Context) => c.json({ error: 'This file no longer exists.' }, 404);
+api.use('/files/*', async (c, next) => { if (Number(c.req.header('content-length') ?? 0) > 40e6) return c.json({ error: 'This file is too large. 40 MB at most.' }, 413); return next(); });
+api.get('/files', (c) => c.json(files.list()));
+api.post('/files', async (c) => {
+  const b = await body(c), sent = b.data ? checkedFile(b) : null;
+  if (b.data ? !sent : !['doc', 'sheet', 'deck'].includes(b.kind)) return c.json({ error: 'This file could not be read.' }, 400);
+  return c.json(files.create({ kind: sent?.kind ?? (b.kind as FileKind), title: String(b.title ?? ''), data: sent?.data ?? emptyFile(b.kind, !!b.rtl), projectId: b.projectId ?? null }));
+});
+api.get('/files/:id', (c) => { const f = files.get(c.req.param('id')); return f ? c.json({ ...f, comments: comments.list(f.meta.id) }) : gone(c); });
+api.put('/files/:id', async (c) => { const b = await body(c), sent = checkedFile(b), base = b.base ? checkedFile({ data: b.base })?.data : undefined; if (!sent) return c.json({ error: 'This file could not be read.' }, 400); const r = files.save(c.req.param('id'), sent.data, base, Number(b.version)); return r ? c.json(r) : gone(c); });
+api.patch('/files/:id', async (c) => { const b = await body(c), m = files.update(c.req.param('id'), { ...(typeof b.title === 'string' && { title: b.title }), ...('projectId' in b && { projectId: b.projectId }) }); return m ? c.json(m) : gone(c); });
+api.delete('/files/:id', (c) => { files.remove(c.req.param('id')); return c.json({ ok: true }); });
+api.post('/files/:id/copy', (c) => { const f = files.get(c.req.param('id')); return f ? c.json(files.create({ kind: f.meta.kind, title: `${f.meta.title} (copy)`, data: f.data, projectId: f.meta.projectId })) : gone(c); });
+api.get('/files/:id/versions', (c) => c.json(files.versions(c.req.param('id'))));
+api.get('/files/:id/versions/:v', (c) => { const d = files.version(c.req.param('id'), c.req.param('v')); return d ? c.json(d) : gone(c); });
+api.post('/files/:id/restore', async (c) => { const r = files.restore(c.req.param('id'), String((await body(c)).version)); return r ? c.json(r) : gone(c); });
+api.post('/files/:id/undo', async (c) => {
+  const b = await body(c), r = files.undo(c.req.param('id'), String(b.before));
+  if (!r) return c.json({ error: 'This change can no longer be taken back. Older versions are in the history.' }, 400);
+  if (b.comment) { comments.set(String(b.comment), { state: 'open', reply: '', versionBefore: null }); comments.tell(c.req.param('id')); }
+  return c.json(r);
+});
+api.post('/files/:id/comments', async (c) => {
+  const id = c.req.param('id'), b = await body(c);
+  if (!files.get(id)) return gone(c);
+  if (!String(b.text ?? '').trim() || !b.anchor) return c.json({ error: 'Write what should change.' }, 400);
+  const made = comments.add(id, b.anchor as Anchor, String(b.text));
+  if (b.ask) carryOut(id, [made], b.model);
+  return c.json(comments.list(id));
+});
+api.post('/files/:id/ask', async (c) => { const b = await body(c); carryOut(c.req.param('id'), b.ids ?? [], b.model); return c.json(comments.list(c.req.param('id'))); });
+api.post('/files/:id/stop', (c) => { stopFile(c.req.param('id')); return c.json({ ok: true }); });
+api.patch('/comments/:id', async (c) => { const b = await body(c), f = comments.set(c.req.param('id'), { ...(b.text && { text: String(b.text) }), ...(['open', 'done'].includes(b.state) && { state: b.state }) }); return c.json(f ? comments.tell(f) : []); });
+api.delete('/comments/:id', (c) => c.json(comments.remove(c.req.param('id')) ?? []));
 
 /* projects */
 api.post('/projects', async (c) => c.json(projects.create(await body(c))));
@@ -188,7 +228,7 @@ api.delete('/components/:id', (c) => c.json(components.remove(c.req.param('id'))
 api.get('/usage', (c) => c.json(usage.list()));
 api.get('/export', (c) => {
   c.header('Content-Disposition', `attachment; filename="ai-chat-${new Date().toLocaleDateString('en-CA')}.json"`);
-  return c.json({ exported: new Date().toISOString(), settings: getSettings(), projects: projects.list(), memories: memories.list(), prompts: prompts.list(), styles: styles.list(), components: components.list(), threads: threads.list().map((t) => ({ ...t, messages: messages.list(t.id).map((m) => ({ ...m, parts: m.parts.map((p) => { const b = p.type === 'file' ? uploads.read(p.url) : undefined; return b ? { ...p, url: `data:${p.mediaType};base64,${b.toString('base64')}` } : p; }) })) })) });
+  return c.json({ exported: new Date().toISOString(), settings: getSettings(), projects: projects.list(), memories: memories.list(), prompts: prompts.list(), styles: styles.list(), components: components.list(), files: files.list().map((f) => ({ ...f, preview: undefined, data: files.get(f.id)!.data, comments: comments.list(f.id) })), threads: threads.list().map((t) => ({ ...t, messages: messages.list(t.id).map((m) => ({ ...m, parts: m.parts.map((p) => { const b = p.type === 'file' ? uploads.read(p.url) : undefined; return b ? { ...p, url: `data:${p.mediaType};base64,${b.toString('base64')}` } : p; }) })) })) });
 });
 
 /* connections */
@@ -225,6 +265,7 @@ app.get('*', serveStatic({ path: join(root, 'index.html') }));
 
 if (!existsSync(join(DIST, 'index.html'))) console.warn('The interface is not built yet. Run: npm run build');
 repairInterrupted();
+repairFiles();
 uploads.sweep();
 const server = serve({ fetch: app.fetch, port: PORT, hostname: '0.0.0.0' }, () => {
   const tail = Object.values(networkInterfaces()).flat().find((i) => i?.family === 'IPv4' && trusted(i.address) && !i.internal)?.address;

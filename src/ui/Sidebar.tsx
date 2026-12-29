@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Archive, Blocks, ChevronRight, FolderInput, Folder, MoreHorizontal, PanelLeft, Pencil, Pin, PinOff, Plus, Search, Settings, Sparkles, SquarePen, Trash2, Download } from 'lucide-react';
+import { Archive, Blocks, Files, ChevronRight, FolderInput, Folder, MoreHorizontal, PanelLeft, Pencil, Pin, PinOff, Plus, Search, Settings, Sparkles, SquarePen, Trash2, Download } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type { Project, Thread } from '../../shared/types';
 import { api, attempt, deleteThread, go, patchThread, set, toast, useApp } from '../lib/store';
@@ -22,7 +22,7 @@ export async function exportThread(t: Thread) {
   if (!d) return;
   const by = new Map<string, any>(d.messages.map((m: any) => [m.id, m])), path: any[] = [];
   for (let m = by.get(t.leaf ?? ''); m; m = by.get(m.parentId)) path.unshift(m);
-  const md = `# ${t.title || 'Conversation'}\n\n${path.map((m) => `## ${m.role === 'user' ? 'You' : m.metadata.modelName ?? 'Assistant'}\n\n${segments(m.parts.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n\n'), false).map((s) => (s.type === 'text' ? s.text : s.type === 'ui' ? uiText(s.code) : `\`\`\`${s.type}\n${s.code}\n\`\`\``)).join('\n\n')}`).join('\n\n')}\n`;
+  const md = `# ${t.title || 'Conversation'}\n\n${path.map((m) => `## ${m.role === 'user' ? 'You' : m.metadata.modelName ?? 'Assistant'}\n\n${segments(m.parts.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n\n'), false).map((s) => (s.type === 'text' ? s.text : s.type === 'ui' ? uiText(s.code) : s.type === 'file' ? `[${s.title}]` : s.type === 'edit' || s.type === 'suggest' ? '' : `\`\`\`${s.type}\n${s.code}\n\`\`\``)).join('\n\n')}`).join('\n\n')}\n`;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
   a.download = `${(t.title || 'conversation').replace(/[\\/:*?"<>|]/g, '')}.md`;
@@ -62,6 +62,7 @@ export function Sidebar({ rail }: { rail: boolean }) {
   const nav = [
     { icon: <SquarePen />, label: 'New chat', keys: 'Ctrl Shift O', on: path === '/', go: () => go('/') },
     { icon: <Search />, label: 'Search', keys: 'Ctrl K', on: false, go: () => set({ palette: true }) },
+    { icon: <Files />, label: 'Files', on: path === '/files' || path.startsWith('/f/'), go: () => go('/files') },
     { icon: <Blocks />, label: 'Components', on: path === '/components', go: () => go('/components') },
   ];
   const link = (p: Project) => <div key={p.id}><div className={`row project${path === `/p/${p.id}` ? ' on' : ''}`}><button type="button" className="fold" aria-label={folded.includes(p.id) ? `Close ${p.name}` : `Open ${p.name}`} aria-expanded={folded.includes(p.id)} onClick={() => fold(folded.includes(p.id) ? folded.filter((f) => f !== p.id) : [...folded, p.id])}><ProjectIcon p={p} /><ChevronRight /></button><a href={`/p/${p.id}`} dir="auto" onClick={(e) => { e.preventDefault(); go(`/p/${p.id}`); }}>{p.name}</a><button type="button" className="more" aria-label={`New chat in ${p.name}`} onClick={() => go(`/p/${p.id}`)}><Plus /></button></div>

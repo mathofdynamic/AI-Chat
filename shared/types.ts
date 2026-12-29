@@ -1,4 +1,5 @@
 /** Types and defaults used by both the server and the browser. */
+import type { FileComment, FileKind, FileMeta } from './files';
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ProviderId = 'claude' | 'codex' | (string & {});
@@ -57,7 +58,14 @@ export interface MessageMeta {
   /** Saved interactive state for each UI block, by block index. */
   ui?: Record<string, Record<string, unknown>>;
   search?: boolean;
+  /** Files made or changed by this answer, by block index. */
+  files?: Record<string, FileNote>;
+  /** What the user did with a suggested file, by block index. */
+  suggest?: Record<string, 'yes' | 'no'>;
+  /** The kind of file the user asked for with a button. */
+  make?: FileKind;
 }
+export interface FileNote { id: string; title: string; kind: FileKind; count?: number; skipped?: number; /** The version to go back to. */ before?: string; failed?: string }
 
 export interface ChatMessage {
   id: string; threadId: string; parentId: string | null; role: 'user' | 'assistant';
@@ -89,6 +97,7 @@ export interface SendRequest {
   search: boolean;
   style: string;
   ui: UiLevel;
+  make?: FileKind;
 }
 export type UiLevel = 'off' | 'auto' | 'rich';
 
@@ -117,6 +126,8 @@ export interface Settings {
   search: boolean;
   style: string;
   ui: UiLevel;
+  /** Documents, spreadsheets and presentations: made when needed, only after asking, or never. */
+  files: 'auto' | 'ask' | 'off';
   customReact: boolean;
   disabledComponents: string[];
   name: string;
@@ -131,7 +142,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system', accent: '#2563ff', font: 'geist', textSize: 16, width: 'normal', density: 'comfortable', bubbles: 'soft',
   background: 'threads', starters: true, motion: 'full', thinker: 'grid', sendKey: 'enter', direction: 'auto', reasoning: 'auto', showMeta: true, followups: true,
-  autoTitle: true, defaultModel: 'claude:claude-opus-5-6', effort: 'medium', search: false, style: 'normal', ui: 'auto', customReact: true,
+  autoTitle: true, defaultModel: 'claude:claude-opus-5-6', effort: 'medium', search: false, style: 'normal', ui: 'auto', files: 'auto', customReact: true,
   disabledComponents: [], name: '', about: '', instructions: '', memory: true, hiddenModels: [], favourites: [],
 };
 
@@ -148,4 +159,8 @@ export const BUILTIN_STYLES: Style[] = [
 export type AppEvent =
   | { type: 'thread'; thread: Thread }
   | { type: 'thread-removed'; id: string }
-  | { type: 'message'; message: ChatMessage };
+  | { type: 'message'; message: ChatMessage }
+  | { type: 'file'; file: FileMeta }
+  | { type: 'file-removed'; id: string }
+  | { type: 'file-changed'; id: string; units: string[] }
+  | { type: 'comments'; fileId: string; comments: FileComment[] };

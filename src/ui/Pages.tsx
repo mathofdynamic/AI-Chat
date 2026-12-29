@@ -11,6 +11,7 @@ import { api, attempt, get, go, saveList, saveSettings, set, toast, useApp, type
 import { Btn, ease, IconBtn, Modal, Segmented, Switch, useMedia } from './base';
 import { Composer, fillComposer, Tool } from './Composer';
 import { Prose } from './Message';
+import { loadList, useFiles } from '../files/state';
 import { Starters } from './Starters';
 import { Assembling } from './Thinker';
 import { WeaveField } from './Weave';
@@ -84,19 +85,20 @@ export function Canvas({ c }: { c: Artifact }) {
 
 /* ---------- search everything ---------- */
 export function Palette() {
-  const open = useApp((s) => s.palette), threads = useApp((s) => s.threads), projects = useApp((s) => s.projects), [q, setQ] = useState(''), [hits, setHits] = useState<SearchHit[]>([]), [at, setAt] = useState(0), list = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!open) { setQ(''); setHits([]); } }, [open]);
+  const open = useApp((s) => s.palette), threads = useApp((s) => s.threads), projects = useApp((s) => s.projects), [q, setQ] = useState(''), [hits, setHits] = useState<SearchHit[]>([]), [at, setAt] = useState(0), list = useRef<HTMLDivElement>(null), files = useFiles((s) => s.list);
+  useEffect(() => { if (!open) { setQ(''); setHits([]); } else void loadList(); }, [open]);
   useEffect(() => { setAt(0); if (q.trim().length < 2) { setHits([]); return; } let old = false; const t = setTimeout(() => void api(`/search?q=${encodeURIComponent(q)}`).then((h) => { if (!old) setHits(h); }).catch(() => {}), 120); return () => { old = true; clearTimeout(t); }; }, [q]);
   const ql = q.trim().toLowerCase(), has = (s: string) => s.toLowerCase().includes(ql);
   const items = useMemo(() => {
-    const cmd = [['New chat', '/'], ['New project', '/p/new'], ['Components', '/components'], ['Appearance', '/settings/look'], ['Instructions, styles and memory', '/settings/assistant'], ['Models and sign-in', '/settings/models'], ['Saved prompts', '/settings/prompts'], ['Usage', '/settings/usage'], ['Data and export', '/settings/data']] as const;
+    const cmd = [['New chat', '/'], ['New project', '/p/new'], ['Files', '/files'], ['Components', '/components'], ['Appearance', '/settings/look'], ['Instructions, styles and memory', '/settings/assistant'], ['Models and sign-in', '/settings/models'], ['Saved prompts', '/settings/prompts'], ['Usage', '/settings/usage'], ['Data and export', '/settings/data']] as const;
     return [
       ...threads.filter((t) => !t.temporary && (ql ? has(t.title) : !t.archived)).slice(0, ql ? 8 : 7).map((t) => ({ k: `t${t.id}`, group: ql ? 'Conversations' : 'Recent', label: t.title || 'New conversation', note: '', to: `/c/${t.id}` })),
+      ...(files ?? []).filter((f) => ql && has(f.title)).slice(0, 6).map((f) => ({ k: `f${f.id}`, group: 'Files', label: f.title, note: '', to: `/f/${f.id}` })),
       ...projects.filter((p) => ql && has(p.name)).map((p) => ({ k: `p${p.id}`, group: 'Projects', label: p.name, note: '', to: `/p/${p.id}` })),
       ...hits.map((h) => ({ k: `m${h.messageId}`, group: 'In messages', label: h.title || 'New conversation', note: h.snippet, to: `/c/${h.threadId}?m=${h.messageId}` })),
       ...cmd.filter(([l]) => !ql || has(l)).map(([label, to]) => ({ k: to, group: 'Go to', label, note: '', to })),
     ];
-  }, [threads, projects, hits, ql]);
+  }, [threads, projects, files, hits, ql]);
   useEffect(() => { list.current?.querySelector('.at')?.scrollIntoView({ block: 'nearest' }); }, [at]);
   const run = (i: number) => { const x = items[i]; if (!x) return; const [p, s] = x.to.split('?'); go(p!); if (s) { history.replaceState(null, '', x.to); set({ path: p! }); } };
   return <AnimatePresence>{open && <motion.div className="veil top" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 0.22 } }} exit={{ opacity: 0, transition: { duration: 0.13 } }} onPointerDown={(e) => e.target === e.currentTarget && set({ palette: false })}>

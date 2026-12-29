@@ -4,6 +4,7 @@ import type {
   AppEvent, ChatMessage, CustomComponent, MemoryItem, ModelInfo, Project, SavedPrompt, SendRequest, Settings, Style, Thread,
 } from '../../shared/types';
 import { DEFAULT_SETTINGS } from '../../shared/types';
+import type { FileKind } from '../../shared/files';
 
 export interface Artifact { kind: 'react' | 'html' | 'svg'; title: string; code: string; messageId: string; index: number; open: boolean; props?: string; tab?: 'code' }
 export interface Toast { id: number; text: string; tone?: 'bad'; undo?: () => void }
@@ -14,11 +15,13 @@ export interface State {
   messages: Record<string, ChatMessage[] | undefined>;
   live: Record<string, string>; // message id → thread id
   path: string; sidebar: boolean; drawer: boolean; palette: boolean; canvas: Artifact | null;
+  /** The file beside the chat: finished, or still being written by an answer. */
+  work: { id?: string; live?: { messageId: string; index: number } } | null;
   toasts: Toast[]; picks: string[]; effort: Settings['effort']; search: boolean; style: string; ui: Settings['ui'];
 }
 let state: State = {
   ready: false, offline: false, settings: DEFAULT_SETTINGS, models: [], projects: [], threads: [], memories: [], prompts: [], styles: [], components: [],
-  messages: {}, live: {}, path: location.pathname, sidebar: localStorage.aichatSidebar !== '0', drawer: false, palette: false, canvas: null, toasts: [],
+  messages: {}, live: {}, path: location.pathname, sidebar: localStorage.aichatSidebar !== '0', drawer: false, palette: false, canvas: null, work: null, toasts: [],
   picks: [], effort: 'medium', search: false, style: 'normal', ui: 'auto',
 };
 const subs = new Set<() => void>();
@@ -59,12 +62,14 @@ export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
 /* ---------- navigation ---------- */
 export function go(path: string, replace = false) {
   if (path !== state.path) history[replace ? 'replaceState' : 'pushState'](null, '', path);
-  set({ path, drawer: false, palette: false, ...(path.split('/')[2] !== state.path.split('/')[2] && { canvas: null }) });
+  set({ path, drawer: false, palette: false, ...(path.split('/')[2] !== state.path.split('/')[2] && { canvas: null, work: null }) });
 }
-addEventListener('popstate', () => set({ path: location.pathname, canvas: null, drawer: false }));
+addEventListener('popstate', () => set({ path: location.pathname, canvas: null, work: null, drawer: false }));
 
 /* ---------- start ---------- */
 let events: EventSource | undefined;
+/** Other parts of the app listen to the same channel. */
+export const news = new Set<(e: AppEvent) => void>(), refreshers = new Set<() => void>();
 export async function boot() {
   try {
     const b = await api('/boot');
@@ -82,6 +87,7 @@ export async function boot() {
   events.onopen = () => { if (dropped) { dropped = false; void refresh(); } set({ offline: false }); };
   events.onmessage = (m) => {
     const e = JSON.parse(m.data) as AppEvent;
+    news.forEach((f) => f(e));
     if (e.type === 'thread') putThread(e.thread);
     if (e.type === 'thread-removed') set((s) => ({ threads: s.threads.filter((t) => t.id !== e.id) }));
     if (e.type === 'message' && !state.live[e.message.id] && state.messages[e.message.threadId]) putMessage(e.message);
@@ -89,6 +95,7 @@ export async function boot() {
 }
 async function refresh() {
   await boot();
+  refreshers.forEach((f) => f());
   const open = state.path.match(/^\/c\/(.+)/)?.[1];
   if (open) await loadThread(open, true);
 }
@@ -178,7 +185,7 @@ export function saveUi(m: ChatMessage, block: number, value: Record<string, unkn
 const uiTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /* ---------- sending and streaming ---------- */
-export interface Outgoing { threadId?: string; projectId?: string | null; temporary?: boolean; parentId: string | null; text?: string; content?: any[]; extraParts?: any[]; models?: string[] }
+export interface Outgoing { threadId?: string; projectId?: string | null; temporary?: boolean; parentId: string | null; text?: string; content?: any[]; extraParts?: any[]; models?: string[]; make?: FileKind }
 export async function send(o: Outgoing): Promise<Thread | undefined> {
   const known = new Set(state.models.map((m) => m.id));
   const models = (o.models ?? state.picks).filter((m) => known.has(m));

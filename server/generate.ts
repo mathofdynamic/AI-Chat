@@ -3,6 +3,7 @@ import type { AppEvent, ChatMessage, Effort, MessageMeta, SendRequest, Thread, U
 import { getSettings, messages, newId, threads, tx, uploads, usage } from './db';
 import { findModel, helperModel, noteAuthFailure, noteAuthOk, resolveModel } from './providers';
 import { projectKnowledge, systemPrompt } from './prompt';
+import { files, filesForModel, keepFiles, onFileEvent, shortened, suggestions } from './files';
 
 /**
  * Answers are generated here, not in the request that asked for them. A browser can close,
@@ -15,6 +16,7 @@ const runs = new Map<string, Run>();
 const listeners = new Set<(e: AppEvent) => void>();
 export const onEvent = (fn: (e: AppEvent) => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 export const emit = (e: AppEvent) => listeners.forEach((l) => l(e));
+onFileEvent(emit);
 
 export const running = (threadId: string) => [...runs.values()].filter((r) => r.threadId === threadId && !r.done).map((r) => r.id);
 export const allRunning = () => [...runs.values()].filter((r) => !r.done).map((r) => ({ id: r.id, threadId: r.threadId }));
@@ -32,22 +34,25 @@ export function stop(ids: string[]) {
 }
 
 /* ---------- conversation → model messages ---------- */
-export function toModelMessages(path: ChatMessage[], knowledge?: string): ModelMessage[] {
+export function toModelMessages(path: ChatMessage[], knowledge?: string, current?: string): ModelMessage[] {
   const out: ModelMessage[] = [];
+  let images = 0; // counted through the whole conversation, so "image:3" means one picture
+  const lastUser = path.findLast((m) => m.role === 'user');
   if (knowledge) out.push({ role: 'user', content: knowledge }, { role: 'assistant', content: 'Thanks, I have the project files and will use them where they help.' });
   for (const m of path) {
     if (m.role === 'assistant') {
-      const text = m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n').trim();
+      const text = shortened(m, m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n')).trim();
       const ui = m.metadata.ui && Object.keys(m.metadata.ui).length ? `\n\n[What the user has entered in the interface above: ${JSON.stringify(m.metadata.ui).slice(0, 4000)}]` : '';
       out.push({ role: 'assistant', content: (text || '(no answer was written)') + ui });
       continue;
     }
     const content: any[] = [];
-    let images = 0;
+    if (m === lastUser && current) content.push({ type: 'text', text: current });
     for (const p of m.parts) {
       if (p.type === 'text') content.push({ type: 'text', text: p.text });
       else if (p.type === 'data-file') content.push({ type: 'text', text: `<attachment name="${p.data.name}">\n${p.data.data}\n</attachment>` });
       else if (p.type === 'data-quote') content.push({ type: 'text', text: `About this part of the conversation:\n> ${String(p.data.text).replace(/\n/g, '\n> ')}` });
+      else if (p.type === 'data-work') content.push({ type: 'text', text: `[The user attached the file "${p.data.title}" (file ${p.data.id}).]` });
       else if (p.type === 'data-form') content.push({ type: 'text', text: `Values from the interface: ${JSON.stringify(p.data)}` });
       else if (p.type === 'file') {
         const inline = String(p.url).startsWith('data:'), bytes = inline ? undefined : uploads.read(p.url);
@@ -82,7 +87,7 @@ export function send(req: SendRequest): { thread: Thread; messages: ChatMessage[
     if (req.text !== undefined || req.content) {
       const parts: any[] = [];
       const extra = req.extraParts;
-      if (Array.isArray(extra)) parts.push(...extra.filter((p) => p?.type === 'data-quote' || p?.type === 'data-form'));
+      if (Array.isArray(extra)) parts.push(...extra.filter((p) => p?.type === 'data-quote' || p?.type === 'data-form' || (p?.type === 'data-work' && files.get(String(p.data?.id)))));
       for (const p of req.content ?? [{ type: 'text', text: req.text }]) {
         if (p?.type === 'text' && p.text) parts.push({ type: 'text', text: String(p.text) });
         else if (p?.type === 'data-file') parts.push(p);
@@ -103,7 +108,7 @@ export function send(req: SendRequest): { thread: Thread; messages: ChatMessage[
       const info = findModel(model)!;
       const metadata: MessageMeta = {
         model, modelName: info.name, status: 'streaming', startedAt: Date.now(), search: req.search,
-        ...(info.efforts.length && { effort: req.effort ?? 'medium' }), ...(req.style !== 'normal' && { style: req.style }), ...(compare && { compare }),
+        ...(info.efforts.length && { effort: req.effort ?? 'medium' }), ...(req.style !== 'normal' && { style: req.style }), ...(compare && { compare }), ...(req.make && { make: req.make }),
       };
       const m: ChatMessage = { id: newId(), threadId: thread!.id, parentId: userId, role: 'assistant', parts: [], metadata, created: Date.now() + 1 + i };
       messages.save(m, thread!.temporary);
@@ -141,8 +146,8 @@ async function answer(thread: Thread, message: ChatMessage, o: { effort?: Effort
     const path = messages.path(thread.id, message.parentId);
     const result = streamText({
       model: resolveModel(meta.model!, { effort: o.effort, search: o.search }),
-      instructions: systemPrompt({ settings, style: o.style, ui: o.ui, projectId: thread.projectId, temporary: thread.temporary, search: o.search, modelName: meta.modelName ?? 'an AI model' }),
-      messages: toModelMessages(path, projectKnowledge(thread.projectId)),
+      instructions: systemPrompt({ settings, style: o.style, ui: o.ui, projectId: thread.projectId, temporary: thread.temporary, search: o.search, modelName: meta.modelName ?? 'an AI model', make: meta.make, ...suggestions(path) }),
+      messages: toModelMessages(path, projectKnowledge(thread.projectId), filesForModel(path)),
       abortSignal: run.abort.signal,
       maxRetries: 1,
       onError: ({ error }) => { failure ??= error; },
@@ -187,7 +192,7 @@ async function answer(thread: Thread, message: ChatMessage, o: { effort?: Effort
     usage.add(meta.model!, meta.input ?? 0, meta.output ?? 0);
   }
   message.parts = message.parts.map((p) => (p.state === 'streaming' ? { ...p, state: 'done' } : p));
-  if (threads.get(thread.id)) persist();
+  if (threads.get(thread.id)) { keepFiles(message, threads.get(thread.id)!, messages.path(thread.id, message.parentId)); persist(); }
   push({ type: 'message-metadata', messageMetadata: meta } as UIMessageChunk);
   push({ type: 'finish' } as UIMessageChunk);
   run.done = true;
@@ -198,10 +203,10 @@ async function answer(thread: Thread, message: ChatMessage, o: { effort?: Effort
   if (meta.status === 'done' && threads.get(thread.id)) void afterwards(thread.id, message).catch((e) => console.error('[helper]', String(e).slice(0, 200)));
 }
 
-const textOf = (m?: ChatMessage) => (m?.parts ?? []).filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n');
+const textOf = (m?: ChatMessage) => (m ? shortened(m, m.parts.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n')) : '');
 /** Names a new conversation from its first message, while the answer is still being written. */
 async function name(threadId: string, first: ChatMessage, model: string) {
-  const files = first.parts.map((p: any) => (p.type === 'data-file' ? p.data.name : p.type === 'file' ? p.filename : '')).filter(Boolean).join(', ');
+  const files = first.parts.map((p: any) => (p.type === 'data-file' ? p.data.name : p.type === 'file' ? p.filename : p.type === 'data-work' ? p.data.title : '')).filter(Boolean).join(', ');
   const question = textOf(first).slice(0, 1500);
   let title = '';
   try {

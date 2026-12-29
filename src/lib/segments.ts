@@ -1,9 +1,14 @@
+import type { FileKind } from '../../shared/files';
+
 /** Splits an answer into prose and live blocks, also while the last block is still being written. */
 export type Segment =
   | { type: 'text'; text: string }
-  | { type: 'ui' | 'react' | 'html' | 'svg' | 'component'; code: string; title: string; open: boolean; index: number };
+  | { type: 'ui' | 'react' | 'html' | 'svg' | 'component'; code: string; title: string; open: boolean; index: number }
+  | { type: 'file' | 'edit' | 'suggest'; code: string; title: string; open: boolean; index: number; kind?: FileKind; file?: string };
 
+const FILES: Record<string, FileKind> = { document: 'doc', spreadsheet: 'sheet', presentation: 'deck' };
 const KINDS: Record<string, Exclude<Segment['type'], 'text'>> = {
+  document: 'file', spreadsheet: 'file', presentation: 'file', edit: 'edit', suggest: 'suggest',
   'openui-lang': 'ui', openui: 'ui', react: 'react', 'react-live': 'react', component: 'component', html: 'html', svg: 'svg',
 };
 
@@ -26,7 +31,8 @@ export function segments(text: string, streaming: boolean): Segment[] {
       flush();
       if (!closed && /^`{1,2}$/.test(code[code.length - 1] ?? '')) code.pop(); // half of the closing fence
       const title = m[3]!.match(/title=["“']([^"”']+)/)?.[1] ?? (kind === 'html' ? code.join('\n').match(/<title>([^<]+)/i)?.[1] : '') ?? '';
-      out.push({ type: kind, code: code.join('\n'), title: title.trim(), open: !closed && streaming, index: index++ });
+      const file = m[3]!.match(/file=["“']([a-z0-9]+)/)?.[1], what = FILES[m[2]!.toLowerCase()];
+      out.push({ type: kind, code: code.join('\n'), title: title.trim(), open: !closed && streaming, index: index++, ...(what && { kind: what }), ...(file && { file }) } as Segment);
     }
     i = end;
   }
@@ -36,7 +42,7 @@ export function segments(text: string, streaming: boolean): Segment[] {
 
 /** What "Copy" puts on the clipboard: the words, without interface code. */
 export function readable(text: string) {
-  return segments(text, false).map((s) => (s.type === 'text' ? s.text : s.type === 'ui' ? uiText(s.code) : `\`\`\`${s.type}\n${s.code}\n\`\`\``)).join('\n\n').trim();
+  return segments(text, false).map((s) => (s.type === 'text' ? s.text : s.type === 'ui' ? uiText(s.code) : s.type === 'file' ? s.title : s.type === 'edit' || s.type === 'suggest' ? '' : `\`\`\`${s.type}\n${s.code}\n\`\`\``)).join('\n\n').trim();
 }
 /** The words inside an interface: every string that reads like text. */
 export function uiText(code: string) {
