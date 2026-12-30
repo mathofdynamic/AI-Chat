@@ -3,9 +3,10 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type {
-  ChatMessage, CustomComponent, MemoryItem, Project, ProjectFile, SavedPrompt, SearchHit, Settings, Style, Thread,
+  ChatMessage, CustomComponent, MemoryItem, Notice, Project, ProjectFile, SavedPrompt, SearchHit, Settings, Style, Thread,
 } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
+import type { Schedule } from '../shared/schedule';
 import { readable } from '../src/lib/segments';
 
 /** Chats live on the SSD in the user's data folder, never inside the source tree. */
@@ -68,10 +69,20 @@ CREATE TABLE IF NOT EXISTS file_comments (
   anchor TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL, version_before TEXT, created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS file_comments_file ON file_comments(file_id);
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, rule TEXT NOT NULL, zone TEXT NOT NULL,
+  is_on INTEGER NOT NULL DEFAULT 1, tell TEXT NOT NULL DEFAULT 'always', model TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT 'medium', search INTEGER NOT NULL DEFAULT 0,
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, into_chat TEXT NOT NULL DEFAULT 'same', thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
+  next INTEGER, last INTEGER, state TEXT NOT NULL DEFAULT 'idle', error TEXT, fails INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notices (id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, path TEXT NOT NULL, bad INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
 DELETE FROM files WHERE temporary = 1;
 DELETE FROM threads WHERE temporary = 1;
 DELETE FROM search WHERE thread_id NOT IN (SELECT id FROM threads);
 `);
+// Columns that came later.
+const memoryColumns = (db.prepare('PRAGMA table_info(memories)').all() as { name: string }[]).map((c) => c.name);
+for (const [name, kind] of [['source', "TEXT NOT NULL DEFAULT 'you'"], ['thread_id', 'TEXT'], ['updated', 'INTEGER']] as const) if (!memoryColumns.includes(name)) db.exec(`ALTER TABLE memories ADD COLUMN ${name} ${kind}`);
 
 type Row = Record<string, any>;
 export const all = (sql: string, ...p: SQLInputValue[]) => db.prepare(sql).all(...p) as Row[];
@@ -97,11 +108,11 @@ export function tx<T>(fn: () => T): T {
 }
 
 /* ---------- settings ---------- */
-const kvGet = (key: string) => {
+export const kvGet = (key: string) => {
   const r = one('SELECT value FROM kv WHERE key = ?', key);
   return r ? JSON.parse(r.value) : undefined;
 };
-const kvSet = (key: string, value: unknown) =>
+export const kvSet = (key: string, value: unknown) =>
   run('INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, JSON.stringify(value));
 
 export const getSettings = (): Settings => ({ ...DEFAULT_SETTINGS, ...(kvGet('settings') ?? {}) });
@@ -111,6 +122,9 @@ export const saveSettings = (patch: Partial<Settings>): Settings => {
   kvSet('settings', next);
   return next;
 };
+/** The clock of the device the user has in front of them. The computer the app runs on may be set to another one. */
+export const userZone = (): string => kvGet('zone') ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+export const saveZone = (z: string) => { if (z !== kvGet('zone')) kvSet('zone', z); };
 export interface Endpoint { id: string; name: string; baseURL: string; apiKey: string; models: string[] }
 export const getEndpoints = (): Endpoint[] => kvGet('endpoints') ?? [];
 export const saveEndpoints = (e: Endpoint[]) => kvSet('endpoints', e);
@@ -179,7 +193,7 @@ export const threads = {
 const toMessage = (r: Row): ChatMessage => ({
   id: r.id, threadId: r.thread_id, parentId: r.parent_id, role: r.role, parts: JSON.parse(r.parts), metadata: JSON.parse(r.metadata), created: r.created,
 });
-const plain = (parts: any[]) => parts.filter((p) => p.type === 'text').map((p) => (/^ {0,3}```(document|spreadsheet|presentation|edit|suggest)/m.test(p.text) ? readable(p.text) : p.text)).join('\n');
+const plain = (parts: any[]) => parts.filter((p) => p.type === 'text').map((p) => (/^ {0,3}```(document|spreadsheet|presentation|edit|suggest|remember|app)/m.test(p.text) ? readable(p.text) : p.text)).join('\n');
 export const messages = {
   list: (threadId: string) => all('SELECT * FROM messages WHERE thread_id = ? ORDER BY created, rowid', threadId).map(toMessage),
   get: (id: string) => { const r = one('SELECT * FROM messages WHERE id = ?', id); return r && toMessage(r); },
@@ -233,10 +247,11 @@ export const uploads = {
 
 /* ---------- small collections ---------- */
 export const memories = {
-  list: () => all('SELECT * FROM memories ORDER BY created') as unknown as MemoryItem[],
-  add(text: string) { run('INSERT INTO memories VALUES(?,?,?)', newId(), text.trim(), Date.now()); return this.list(); },
-  update(id: string, text: string) { run('UPDATE memories SET text=? WHERE id=?', text.trim(), id); return this.list(); },
+  list: () => all('SELECT id, text, created, updated, source, thread_id AS threadId FROM memories ORDER BY created, rowid') as unknown as MemoryItem[],
+  add(text: string, source: 'you' | 'chat' = 'you', threadId: string | null = null, id = newId()) { run('INSERT INTO memories(id, text, created, source, thread_id) VALUES(?,?,?,?,?)', id, text.trim(), Date.now(), source, threadId); return id; },
+  update(id: string, text: string, source?: 'you' | 'chat', threadId?: string | null) { run('UPDATE memories SET text=?, updated=? WHERE id=?', text.trim(), Date.now(), id); if (source) run('UPDATE memories SET source=?, thread_id=? WHERE id=?', source, threadId ?? null, id); return this.list(); },
   remove(id: string) { run('DELETE FROM memories WHERE id=?', id); return this.list(); },
+  clear() { run('DELETE FROM memories'); return this.list(); },
 };
 export const prompts = {
   list: () => all('SELECT * FROM prompts ORDER BY title') as unknown as SavedPrompt[],
@@ -267,6 +282,30 @@ export const components = {
     return this.list();
   },
   remove(id: string) { run('DELETE FROM components WHERE id=?', id); return this.list(); },
+};
+
+/* ---------- scheduled tasks, and what the user should see ---------- */
+const toSchedule = (r: Row): Schedule => ({
+  id: r.id, title: r.title, kind: r.kind, text: r.text, rule: JSON.parse(r.rule), zone: r.zone, on: !!r.is_on, tell: r.tell, model: r.model, effort: r.effort, search: !!r.search,
+  projectId: r.project_id, into: r.into_chat, threadId: r.thread_id, next: r.next, last: r.last, state: r.state, error: r.error, fails: r.fails, created: r.created,
+});
+export const schedules = {
+  list: () => all('SELECT * FROM schedules ORDER BY is_on DESC, next IS NULL, next, created DESC').map(toSchedule),
+  get: (id: string) => { const r = one('SELECT * FROM schedules WHERE id = ?', id); return r && toSchedule(r); },
+  put(s: Schedule) {
+    run(`INSERT INTO schedules VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, kind=excluded.kind, text=excluded.text, rule=excluded.rule, zone=excluded.zone,
+      is_on=excluded.is_on, tell=excluded.tell, model=excluded.model, effort=excluded.effort, search=excluded.search, project_id=excluded.project_id, into_chat=excluded.into_chat, thread_id=excluded.thread_id,
+      next=excluded.next, last=excluded.last, state=excluded.state, error=excluded.error, fails=excluded.fails`,
+      s.id, s.title, s.kind, s.text, JSON.stringify(s.rule), s.zone, +s.on, s.tell, s.model, s.effort, +s.search, s.projectId, s.into, s.threadId, s.next, s.last, s.state, s.error, s.fails, s.created);
+    return this.get(s.id)!;
+  },
+  patch(id: string, p: Partial<Schedule>) { const c = this.get(id); return c && this.put({ ...c, ...p }); },
+  remove: (id: string) => run('DELETE FROM schedules WHERE id = ?', id),
+};
+export const notices = {
+  list: () => all('SELECT * FROM notices ORDER BY created DESC').map((r) => ({ ...r, bad: !!r.bad })) as unknown as Notice[],
+  add(n: Omit<Notice, 'id' | 'created'>) { run('INSERT INTO notices VALUES(?,?,?,?,?,?)', newId(), n.title, n.body, n.path, +n.bad, Date.now()); run('DELETE FROM notices WHERE id NOT IN (SELECT id FROM notices ORDER BY created DESC LIMIT 50)'); },
+  seen: (o: { id?: string; path?: string }) => (o.id ? run('DELETE FROM notices WHERE id = ?', o.id) : o.path ? run('DELETE FROM notices WHERE path = ?', o.path) : run('DELETE FROM notices')),
 };
 
 export const usage = {

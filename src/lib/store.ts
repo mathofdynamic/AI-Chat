@@ -1,10 +1,11 @@
 import { readUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai';
 import { useSyncExternalStore } from 'react';
 import type {
-  AppEvent, ChatMessage, CustomComponent, MemoryItem, ModelInfo, Project, SavedPrompt, SendRequest, Settings, Style, Thread,
+  AppEvent, ChatMessage, CustomComponent, MemoryItem, ModelInfo, Project, SavedPrompt, SendRequest, Settings, Style, Thread, VoicePack, Notice, ToolServer,
 } from '../../shared/types';
 import { DEFAULT_SETTINGS } from '../../shared/types';
 import type { FileKind } from '../../shared/files';
+import type { Schedule } from '../../shared/schedule';
 
 export interface Artifact { kind: 'react' | 'html' | 'svg'; title: string; code: string; messageId: string; index: number; open: boolean; props?: string; tab?: 'code' }
 export interface Toast { id: number; text: string; tone?: 'bad'; undo?: () => void }
@@ -12,16 +13,22 @@ export interface State {
   ready: boolean; offline: boolean;
   settings: Settings; models: ModelInfo[]; projects: Project[]; threads: Thread[];
   memories: MemoryItem[]; prompts: SavedPrompt[]; styles: Style[]; components: CustomComponent[];
+  schedules: Schedule[]; servers: ToolServer[]; notices: Notice[];
   messages: Record<string, ChatMessage[] | undefined>;
   live: Record<string, string>; // message id → thread id
+  /** Chats that are working while no window here shows them. */
+  away: Record<string, string>;
+  /** The open voice conversation. */
+  talk: { threadId?: string; projectId?: string | null; /** Only the preparation for the microphone button. */ setup?: 'dictate' } | null;
+  voice: { packs: VoicePack[]; secure: string | null } | null;
   path: string; sidebar: boolean; drawer: boolean; palette: boolean; canvas: Artifact | null;
   /** The file beside the chat: finished, or still being written by an answer. */
   work: { id?: string; live?: { messageId: string; index: number } } | null;
   toasts: Toast[]; picks: string[]; effort: Settings['effort']; search: boolean; style: string; ui: Settings['ui'];
 }
 let state: State = {
-  ready: false, offline: false, settings: DEFAULT_SETTINGS, models: [], projects: [], threads: [], memories: [], prompts: [], styles: [], components: [],
-  messages: {}, live: {}, path: location.pathname, sidebar: localStorage.aichatSidebar !== '0', drawer: false, palette: false, canvas: null, work: null, toasts: [],
+  ready: false, offline: false, settings: DEFAULT_SETTINGS, models: [], projects: [], threads: [], memories: [], prompts: [], styles: [], components: [], schedules: [], servers: [], notices: [],
+  messages: {}, live: {}, away: {}, talk: null, voice: null, path: location.pathname, sidebar: localStorage.aichatSidebar !== '0', drawer: false, palette: false, canvas: null, work: null, toasts: [],
   picks: [], effort: 'medium', search: false, style: 'normal', ui: 'auto',
 };
 const subs = new Set<() => void>();
@@ -31,6 +38,7 @@ export function set(p: Partial<State> | ((s: State) => Partial<State>)) {
   subs.forEach((f) => f());
 }
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+export const onState = subscribe;
 export const useApp = <T,>(pick: (s: State) => T): T => useSyncExternalStore(subscribe, () => pick(state));
 
 /* ---------- server ---------- */
@@ -68,6 +76,9 @@ addEventListener('popstate', () => set({ path: location.pathname, canvas: null, 
 
 /* ---------- start ---------- */
 let events: EventSource | undefined;
+/** The server sends no notification about something this window is showing. */
+const WINDOW = Math.random().toString(36).slice(2), looking = () => void api('/seen', 'POST', { window: WINDOW, visible: !document.hidden, zone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
+document.addEventListener('visibilitychange', looking);
 /** Other parts of the app listen to the same channel. */
 export const news = new Set<(e: AppEvent) => void>(), refreshers = new Set<() => void>();
 export async function boot() {
@@ -75,22 +86,38 @@ export async function boot() {
     const b = await api('/boot');
     const s: Settings = b.settings;
     set({
-      settings: s, models: b.models, projects: b.projects, threads: b.threads, memories: b.memories, prompts: b.prompts, styles: b.styles, components: b.components,
+      settings: s, models: b.models, projects: b.projects, threads: b.threads, memories: b.memories, prompts: b.prompts, styles: b.styles, components: b.components, schedules: b.schedules, servers: b.servers, notices: b.notices,
       ...(!state.ready && { picks: [s.defaultModel], effort: s.effort, search: s.search, style: s.style, ui: s.ui }), ready: true, offline: false,
     });
-    for (const r of b.running) follow(r.threadId, r.id);
+    void api('/voice').then((voice) => set({ voice })).catch(() => {});
+    // Only the open chat is followed word by word: a browser keeps just a few connections to one address.
+    const here = state.path.match(/^\/c\/(.+)/)?.[1];
+    set({ away: Object.fromEntries(b.running.filter((r: any) => r.threadId !== here).map((r: any) => [r.id, r.threadId])) });
+    for (const r of b.running) if (r.threadId === here) follow(r.threadId, r.id);
   } catch { set({ offline: true }); setTimeout(boot, 2500); return; }
   events?.close();
-  events = new EventSource('/api/events');
+  events = new EventSource(`/api/events?w=${WINDOW}`);
   let dropped = false;
   events.onerror = () => { dropped = true; set({ offline: true }); };
-  events.onopen = () => { if (dropped) { dropped = false; void refresh(); } set({ offline: false }); };
+  events.onopen = () => { looking(); if (dropped) { dropped = false; void refresh(); } set({ offline: false }); };
   events.onmessage = (m) => {
     const e = JSON.parse(m.data) as AppEvent;
     news.forEach((f) => f(e));
+    if (e.type === 'memories') set({ memories: e.memories });
     if (e.type === 'thread') putThread(e.thread);
     if (e.type === 'thread-removed') set((s) => ({ threads: s.threads.filter((t) => t.id !== e.id) }));
-    if (e.type === 'message' && !state.live[e.message.id] && state.messages[e.message.threadId]) putMessage(e.message);
+    if (e.type === 'changed') { const old = state.settings; set(e.state); if (e.state.settings) adopt(old, e.state.settings); }
+    if (e.type === 'schedules') set({ schedules: e.schedules });
+    if (e.type === 'tools') set({ servers: e.servers });
+    if (e.type === 'notices') set({ notices: e.notices });
+    if (e.type === 'voice') set((s) => ({ voice: { secure: s.voice?.secure ?? null, packs: e.packs } }));
+    if (e.type === 'message') {
+      const m = e.message, on = m.metadata.status === 'streaming', open = !!state.messages[m.threadId] && state.path === `/c/${m.threadId}`;
+      if (!state.live[m.id] && state.messages[m.threadId] && !(on && state.messages[m.threadId]!.some((x) => x.id === m.id))) putMessage(m);
+      if (on && open) void follow(m.threadId, m.id);
+      else if (on) set((s) => ({ away: { ...s.away, [m.id]: m.threadId } }));
+      if (!on && state.away[m.id]) set((s) => { const away = { ...s.away }; delete away[m.id]; return { away }; });
+    }
   };
 }
 async function refresh() {
@@ -118,6 +145,14 @@ function putMessage(m: ChatMessage) {
 }
 
 /* ---------- settings ---------- */
+/** A new default also applies to the message box that is open now. */
+function adopt(old: Settings, now: Settings) {
+  if (old.defaultModel !== now.defaultModel) set({ picks: [now.defaultModel] });
+  if (old.effort !== now.effort) set({ effort: now.effort });
+  if (old.search !== now.search) set({ search: now.search });
+  if (old.style !== now.style) set({ style: now.style });
+  if (old.ui !== now.ui) set({ ui: now.ui });
+}
 export function saveSettings(p: Partial<Settings>) {
   set((s) => ({ settings: { ...s.settings, ...p } }));
   void attempt(() => api('/settings', 'PATCH', p));
@@ -130,11 +165,12 @@ export const saveList = async (key: 'memories' | 'prompts' | 'styles' | 'compone
 
 /* ---------- threads ---------- */
 export async function loadThread(id: string, force = false) {
-  if (state.messages[id] && !force) return true;
+  if (state.messages[id] && !force && !Object.values(state.away).includes(id)) return true;
   try {
     const d = await api<{ thread: Thread; messages: ChatMessage[]; running: string[] }>(`/threads/${id}`);
     set((s) => ({ messages: { ...s.messages, [id]: d.messages } }));
     putThread(d.thread);
+    set((s) => ({ away: Object.fromEntries(Object.entries(s.away).filter(([, t]) => t !== id)) }));
     d.running.forEach((r) => follow(id, r));
     return true;
   } catch { return false; }
@@ -185,16 +221,16 @@ export function saveUi(m: ChatMessage, block: number, value: Record<string, unkn
 const uiTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /* ---------- sending and streaming ---------- */
-export interface Outgoing { threadId?: string; projectId?: string | null; temporary?: boolean; parentId: string | null; text?: string; content?: any[]; extraParts?: any[]; models?: string[]; make?: FileKind }
+export interface Outgoing { threadId?: string; projectId?: string | null; temporary?: boolean; parentId: string | null; text?: string; content?: any[]; extraParts?: any[]; models?: string[]; make?: FileKind; live?: boolean; effort?: Settings['effort'] }
 export async function send(o: Outgoing): Promise<Thread | undefined> {
   const known = new Set(state.models.map((m) => m.id));
   const models = (o.models ?? state.picks).filter((m) => known.has(m));
-  const req: SendRequest = { ...o, models, effort: state.effort, search: state.search, style: state.style, ui: state.ui };
+  const req: SendRequest = { ...o, models, effort: o.effort ?? state.effort, search: state.search, style: state.style, ui: state.ui };
   const r = await attempt(() => api<{ thread: Thread; messages: ChatMessage[] }>('/send', 'POST', req));
   if (!r) return undefined;
   set((s) => {
     const old = s.messages[r.thread.id] ?? [];
-    return { messages: { ...s.messages, [r.thread.id]: [...old.filter((m) => !r.messages.some((n) => n.id === m.id)), ...r.messages] } };
+    return { messages: { ...s.messages, [r.thread.id]: [...old.filter((m) => !r.messages.some((n) => n.id === m.id)), ...r.messages.map((m) => (s.live[m.id] && old.find((x) => x.id === m.id)) || m)] } };
   });
   putThread(r.thread);
   r.messages.filter((m) => m.role === 'assistant').forEach((m) => follow(r.thread.id, m.id));
@@ -220,7 +256,7 @@ async function* events$(res: Response): AsyncGenerator<string> {
 /** Follows one answer from its first word, whichever window asked for it. */
 export async function follow(threadId: string, id: string) {
   if (state.live[id]) return;
-  set((s) => ({ live: { ...s.live, [id]: threadId } }));
+  set((s) => { const away = { ...s.away }; delete away[id]; return { live: { ...s.live, [id]: threadId }, away }; });
   let ended = false;
   try {
     const res = await fetch(`/api/runs/${id}`);

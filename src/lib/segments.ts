@@ -4,11 +4,11 @@ import type { FileKind } from '../../shared/files';
 export type Segment =
   | { type: 'text'; text: string }
   | { type: 'ui' | 'react' | 'html' | 'svg' | 'component'; code: string; title: string; open: boolean; index: number }
-  | { type: 'file' | 'edit' | 'suggest'; code: string; title: string; open: boolean; index: number; kind?: FileKind; file?: string };
+  | { type: 'file' | 'edit' | 'suggest' | 'remember' | 'app'; code: string; title: string; open: boolean; index: number; kind?: FileKind; file?: string };
 
 const FILES: Record<string, FileKind> = { document: 'doc', spreadsheet: 'sheet', presentation: 'deck' };
 const KINDS: Record<string, Exclude<Segment['type'], 'text'>> = {
-  document: 'file', spreadsheet: 'file', presentation: 'file', edit: 'edit', suggest: 'suggest',
+  document: 'file', spreadsheet: 'file', presentation: 'file', edit: 'edit', suggest: 'suggest', remember: 'remember', app: 'app',
   'openui-lang': 'ui', openui: 'ui', react: 'react', 'react-live': 'react', component: 'component', html: 'html', svg: 'svg',
 };
 
@@ -42,8 +42,11 @@ export function segments(text: string, streaming: boolean): Segment[] {
 
 /** What "Copy" puts on the clipboard: the words, without interface code. */
 export function readable(text: string) {
-  return segments(text, false).map((s) => (s.type === 'text' ? s.text : s.type === 'ui' ? uiText(s.code) : s.type === 'file' ? s.title : s.type === 'edit' || s.type === 'suggest' ? '' : `\`\`\`${s.type}\n${s.code}\n\`\`\``)).join('\n\n').trim();
+  return segments(text, false).map((s) => (s.type === 'text' ? s.text : s.type === 'ui' ? uiText(s.code) : s.type === 'file' ? s.title : s.type === 'edit' || s.type === 'suggest' || s.type === 'remember' || s.type === 'app' ? '' : `\`\`\`${s.type}\n${s.code}\n\`\`\``)).join('\n\n').trim();
 }
+/** In Live the assistant marks feelings as {{warm}} or {{0.4 0.2 0.1 soft-nod}}. They steer the avatar and are never shown. */
+export const FEEL = /\{\{\s*([^{}\n]{1,60}?)\s*\}\}[ \t]?/g;
+export const unfeel = (t: string) => t.replace(FEEL, '').replace(/\{\{?[^{}\n]{0,60}$/, '');
 /** The words inside an interface: every string that reads like text. */
 export function uiText(code: string) {
   const seen = new Set<string>();

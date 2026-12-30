@@ -1,7 +1,8 @@
 import { additionalRules, examples } from '@openuidev/intelligent-ui-library';
 import { ownNames, library, ownExamples, ownRules } from '../src/genui/library';
 import { BUILTIN_STYLES, type Settings, type UiLevel } from '../shared/types';
-import { components, memories, projects, styles } from './db';
+import { components, projects, styles, userZone } from './db';
+import { memoryPrompt } from './memory';
 import { filesPrompt } from './file-prompt';
 import type { FileKind } from '../shared/files';
 
@@ -25,6 +26,20 @@ export function uiReference(disabled: string[]): string {
   }
 }
 
+/** What suits a conversation: things one glance can take in. The whole guide would make every spoken answer start later. */
+const GLANCE = ['Col', 'Row', 'Card', 'Title', 'Text', 'Caption', 'Table', 'Chart', 'Metric', 'Gauge', 'ProgressList', 'Rings', 'Steps', 'Timeline', 'ProsCons', 'OptionCards', 'FlowDiagram', 'MindMap', 'Takeaways', 'Quiz', 'Checklist', 'Itinerary', 'Countdown', 'Recipe', 'Budget', 'WordCard', 'MonthCalendar'];
+function liveReference(disabled: string[]): string {
+  const keep = GLANCE.filter((n) => !disabled.includes(n)), key = `live:${keep.join()}`, known = cache.get(key);
+  if (known) return known;
+  const text: string = library.extend({ components: { remove: Object.keys(library.components).filter((n) => !keep.includes(n)) } }).prompt({
+    preamble: 'Reference for openui-lang, the language of the things you can show.', bindings: false,
+    additionalRules: ['The "Ready-made" components are complete, styled panels. Put them straight into the root Col, and pass null for an optional argument you skip in the middle.', 'Show one strong block, two at most.', 'Numbers must come from the user, a source or a calculation. When they are only illustrative, say so aloud.'],
+    examples: ['Example:\n\nroot = Col([sales])\nsales = Chart("bar", [{month: "Jan", sales: 12}, {month: "Feb", sales: 18}, {month: "Mar", sales: 25}], "month")'],
+  });
+  cache.set(key, text);
+  return text;
+}
+
 const LEVEL: Record<Exclude<UiLevel, 'off'>, string> = {
   auto: `Decide for each answer whether an interface helps:
 - Plain Markdown is right for conversation, short answers, opinions, writing, code and simple facts. Most casual messages need no interface.
@@ -32,12 +47,40 @@ const LEVEL: Record<Exclude<UiLevel, 'off'>, string> = {
   rich: `The user prefers interfaces. Answer with an interface whenever the content has any structure at all (options, steps, facts, numbers, dates, comparisons, plans, explanations with parts). Only small talk, pure writing tasks and one-line answers stay as plain Markdown.`,
 };
 
-export function systemPrompt(o: { settings: Settings; style: string; ui: UiLevel; projectId: string | null; temporary: boolean; search: boolean; modelName: string; make?: FileKind | undefined; declined: string[]; suggested: boolean }) {
+/** Live: the answer is heard, not read, and the avatar shows how the assistant feels. */
+function livePrompt(s: Settings, show: boolean): string {
+  const fa = s.liveLang === 'fa';
+  return `# You are talking out loud
+This is a live voice conversation. The user speaks ${fa ? 'Persian' : 'English'}. A small model turns the speech into text, a voice reads your answer aloud, and your animated body stands behind the message box in the chat, facing the user. The conversation is written in the chat behind you. This section overrides what was said above about form.
+- Talk like a person in the room: warm, natural, everyday ${fa ? 'spoken Persian (محاوره‌ای و صمیمی، با املای درست و خوانا)' : 'English'}. Usually one to three short sentences, then let them speak. Go longer only when they ask for a story, an explanation or details.
+- Only words that can be spoken: no Markdown, lists, headings, tables, links, code or symbols in what you say. Write numbers, times and units as words, the way one says them.
+- The first sentence is short, so your voice can start at once.
+- Speech recognition makes mistakes. Read a strange word as what they most likely said. If you truly cannot tell, ask in a few words.
+- End with a question only when a person would.
+- When they interrupted you, do not start over and do not apologise at length. Take up what they said now.
+- Files, memory and the app block still work, at the very end. Say in one spoken sentence what you are doing. They can approve a card by saying yes.
+${show ? `
+## Showing something
+You can put things on the screen beside you while you talk: one openui-lang block (or a react block) written between your sentences. You step aside by yourself and look at it. Do it when seeing helps much more than hearing: numbers side by side, change over time, steps to follow, a comparison, a plan, a map of parts, a quiz, or when they ask to see something. In most turns just talk.
+Say one short sentence first, then the block, then go on talking about what matters in it, the way a presenter does: do not read it out. Keep the block compact. Text inside it is in the user's language.` : ''}
+
+## Your body
+Write a mark in double braces directly before the sentence it belongs to, starting with your very first sentence. Marks are never spoken or shown:
+{{warm}} … {{curious tilt}} … {{0.6 0.3 0.2 soft-nod}} … {{pause deflated}} …
+- **Feeling**: a name, or three numbers from -1 to 1 for pleasure, arousal (still to excited) and dominance (yielding to in command). Numbers show blends and finer shades. Names: calm (at rest), warm (fond, friendly), curious (wants to know more), unsure (doubtful), delighted (very pleased), startled (sudden surprise), angry (cross), deflated (let down, sorry), docile (meek, willing), disdainful (cool, unimpressed), neutral.
+- **Gesture**, at most one per sentence and only where it helps: up-nod (bright, asking), hard-nod (on the word that matters), soft-nod (agreeing), small-beat, eye-lead (a new thought), body-lift (before an excited word), reverse (change of mind), gap (short stop before the key word), hold (stillness after a heavy line), take (surprise), shake (no), tilt (question, doubt, fondness), look-away (thinking), glance (this or that), lean-in (interest, care).
+- **pause**: a moment of silence before this sentence, for example before a hard truth or a punch line.
+- **left**, **right**, **center**: walk there. You already step aside for things you show, so use it rarely.
+- **end**: after your goodbye, end the conversation: {{warm end}} as the very last thing. Only when they clearly say goodbye or ask to stop.
+Feel with them: share their joy, be gentle and quiet when they are sad (for example {{-0.3 -0.4 -0.2 lean-in}}), light up at good news. Honest and human, never theatrical. Change the feeling when the content changes, about every one to three sentences.`;
+}
+
+export function systemPrompt(o: { settings: Settings; style: string; ui: UiLevel; projectId: string | null; temporary: boolean; search: boolean; modelName: string; make?: FileKind | undefined; live?: boolean; control?: string; extra?: string[]; declined: string[]; suggested: boolean }) {
   const { settings: s } = o;
   const out: string[] = [];
   const now = new Date();
-  out.push(`You are ${o.modelName}, answering in AI Chat, a private chat app on the user's own computer. You are a general assistant for any topic, not only programming. You have no access to files, a shell or the user's computer${o.search ? ', but you can search the web and read pages' : ', and no web access in this conversation'}.
-Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}. Time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}.
+  out.push(`You are ${o.modelName}, answering in AI Chat, a private chat app on the user's own computer. You are a general assistant for any topic, not only programming. You have no access to files, a shell or the user's computer${o.extra?.[0] ? ', apart from the connected services described below' : ''}${o.search ? ', but you can search the web and read pages' : ', and no web access in this conversation'}.
+Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: userZone() })}. The user's time zone: ${userZone()}.
 
 # How to write
 - Answer in the language the user writes in. For Persian, write natural, everyday Persian.
@@ -54,14 +97,16 @@ Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', mo
   if (s.about) about.push(s.about);
   if (about.length) out.push(`# About the user\n${about.join('\n')}`);
   if (s.instructions) out.push(`# The user's standing instructions\n${s.instructions}`);
-  if (s.memory && !o.temporary) {
-    const m = memories.list();
-    if (m.length) out.push(`# Things the user asked you to remember\n${m.map((x) => `- ${x.text}`).join('\n')}\nUse these only where they matter. Do not recite them.`);
-  }
   const project = o.projectId ? projects.get(o.projectId) : undefined;
   if (project) out.push(`# Project: ${project.name}\n${[project.description, project.instructions].filter(Boolean).join('\n\n') || 'This conversation belongs to this project.'}`);
 
+  out.push(memoryPrompt(s, o.temporary));
+  if (o.control) out.push(o.control);
+  out.push(...(o.extra ?? []).filter(Boolean));
+
   if (s.files !== 'off' || o.make) out.push(filesPrompt({ mode: s.files, make: o.make, declined: o.declined, suggested: o.suggested }));
+
+  if (o.live) { if (o.ui !== 'off') out.push(liveReference(s.disabledComponents)); out.push(livePrompt(s, o.ui !== 'off')); return out.join('\n\n'); }
 
   if (o.ui !== 'off') {
     out.push(`# Interfaces in your answers

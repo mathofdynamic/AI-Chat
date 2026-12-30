@@ -9,6 +9,8 @@ import 'streamdown/styles.css';
 import './app.css';
 import './genui/genui.css';
 import './files/files.css';
+import './live/live.css';
+import './ui/more.css';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { Menu, PanelLeft, SquarePen, X } from 'lucide-react';
 import { useEffect } from 'react';
@@ -25,6 +27,9 @@ import { Thinker } from './ui/Thinker';
 import { LivePanel } from './files/Cards';
 import { FilesPage } from './files/Files';
 import { WorkPanel, WorkView } from './files/Work';
+import { LiveStage } from './live/Live';
+import { Notices } from './ui/Notify';
+import { SchedulePage } from './ui/Schedule';
 
 function useLook() {
   const s = useApp((x) => x.settings), ready = useApp((x) => x.ready), sysDark = useMedia('(prefers-color-scheme: dark)');
@@ -57,12 +62,14 @@ function useKeys() {
 
 function App() {
   useLook(); useKeys();
-  const ready = useApp((s) => s.ready), offline = useApp((s) => s.offline), path = useApp((s) => s.path), sidebar = useApp((s) => s.sidebar), drawer = useApp((s) => s.drawer), canvas = useApp((s) => s.canvas), work = useApp((s) => s.work), toasts = useApp((s) => s.toasts), motionPref = useApp((s) => s.settings.motion);
+  const ready = useApp((s) => s.ready), offline = useApp((s) => s.offline), path = useApp((s) => s.path), sidebar = useApp((s) => s.sidebar), drawer = useApp((s) => s.drawer), canvas = useApp((s) => s.canvas), work = useApp((s) => s.work), toasts = useApp((s) => s.toasts), motionPref = useApp((s) => s.settings.motion), talking = useApp((s) => !!s.talk);
+  // The link to the secure address asks for Live right away.
+  useEffect(() => { if (ready && new URLSearchParams(location.search).has('live')) set({ talk: path.startsWith('/c/') ? { threadId: path.split('/')[2]! } : {} }); else if (ready && new URLSearchParams(location.search).has('dictate')) set({ talk: { setup: 'dictate' } }); }, [ready]);
   const phone = useMedia('(max-width: 860px)'), [, area, id] = path.split('/'), thread = useApp((s) => (area === 'c' ? s.threads.find((t) => t.id === id) : undefined));
   const rail = !sidebar || !!canvas || !!work || area === 'settings' || area === 'f';
   useEffect(() => { document.title = thread?.title ? `${thread.title} · AI Chat` : 'AI Chat'; }, [thread?.title]);
   if (!ready) return <div className="boot"><Thinker mood="thinking" size={38} look="grid" />{offline && <p>Waiting for AI Chat to start on your computer</p>}</div>;
-  const view = area === 'c' && id ? <ThreadView key={id} id={id} /> : area === 'p' && id === 'new' ? <NewProject /> : area === 'p' && id ? <ProjectView id={id} /> : area === 'files' ? <FilesPage /> : area === 'f' && id ? <WorkView key={id} id={id} page /> : area === 'components' ? <Gallery /> : area === 'settings' ? <SettingsView tab={id ?? 'look'} /> : <Home />;
+  const view = area === 'c' && id ? <ThreadView key={id} id={id} /> : area === 'p' && id === 'new' ? <NewProject /> : area === 'p' && id ? <ProjectView id={id} /> : area === 'files' ? <FilesPage /> : area === 'f' && id ? <WorkView key={id} id={id} page /> : area === 'schedule' ? <SchedulePage /> : area === 'components' ? <Gallery /> : area === 'settings' ? <SettingsView tab={id ?? 'look'} /> : <Home />;
   return (
     <MotionConfig reducedMotion={motionPref === 'reduced' ? 'always' : 'user'}>
       <div className={`app${phone ? ' phone' : ''}`}>
@@ -75,11 +82,13 @@ function App() {
               {phone && <button type="button" className="icon-btn" aria-label="New chat" onClick={() => go('/')}><SquarePen /></button>}</header>}
             {!phone && !thread && !sidebar && area !== 'settings' && area !== 'f' && <div className="reopen"><IconBtn label="Open the sidebar (Ctrl B)" side="bottom" onClick={() => { localStorage.aichatSidebar = '1'; set({ sidebar: true }); }}><PanelLeft /></IconBtn></div>}
             <AnimatePresence mode="wait" initial={false}><motion.div key={area === 'settings' ? 'settings' : path} className="view" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 0.3 } }} exit={{ opacity: 0, transition: { duration: 0.12 } }}><Guard key={path}>{view}</Guard></motion.div></AnimatePresence>
+            {talking && <Guard quiet onReset={() => set({ talk: null })}><LiveStage /></Guard>}
           </div>
           <AnimatePresence>{canvas && <Guard key="canvas" quiet onReset={() => set({ canvas: null })}><Canvas c={canvas} /></Guard>}</AnimatePresence>
           <AnimatePresence>{work && area !== 'f' && <WorkPanel key="work">{work.id ? <WorkView key={work.id} id={work.id} /> : work.live && <LivePanel {...work.live} />}</WorkPanel>}</AnimatePresence>
         </main>
         <Palette />
+        <Notices />
         <div className="toasts" role="status">{offline && <div className="toast glass"><Thinker mood="thinking" size={14} look="grid" /><span>Reconnecting</span></div>}<AnimatePresence>{toasts.map((t) => <motion.div layout key={t.id} className={`toast glass${t.tone === 'bad' ? ' bad' : ''}`} initial={{ opacity: 0, y: 18, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }} transition={{ duration: 0.3, ease }}><span dir="auto">{t.text}</span>{t.undo && <button type="button" onClick={() => { t.undo!(); dismiss(t.id); }}>Undo</button>}<button type="button" aria-label="Close" onClick={() => dismiss(t.id)}><X /></button></motion.div>)}</AnimatePresence></div>
       </div>
     </MotionConfig>

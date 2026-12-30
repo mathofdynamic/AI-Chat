@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { dirname, join, relative } from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -10,11 +11,20 @@ import { compress } from 'hono/compress';
 import { streamSSE } from 'hono/streaming';
 import type { SendRequest, Thread } from '../shared/types';
 import {
-  components, run, getEndpoints, getSettings, memories, messages, newId, projects, prompts, saveEndpoints, saveSettings, search, styles, threads, uploads, usage,
+  components, run, getEndpoints, getSettings, memories, messages, newId, notices, projects, prompts, saveEndpoints, saveSettings, saveZone, schedules, search, styles, threads, uploads, usage,
 } from './db';
 import { allRunning, emit, follow, onEvent, repairInterrupted, RequestError, retitle, running, send, stop } from './generate';
 import { carryOut, checkedFile, comments, files, repairFiles, stopFile } from './files';
 import { emptyFile, type Anchor, type FileKind } from '../shared/files';
+import { validZone } from '../shared/schedule';
+import { undoMemory } from './memory';
+import { decide, stopActions, stopThread, undoAction } from './control';
+import { fetchPack, onVoiceEvent, packs, removePack, secureAddress, stopPack, voiceFile } from './voice';
+import { closeAll, connectAll, finishSignIn, gateway, listServers, onTools, readConfig, removeServer, retryServer, saveServer, setRule, signOut, startSignIn, switchServer } from './mcp';
+import { isOwner } from './owner';
+import { addDevice, listDevices, publicKey, push, removeDevice, tellNotices, windowOpen, windowSeen } from './push';
+import { removeSchedule, saveSchedule, start, startClock, stopClock, stopSchedule } from './schedule';
+import { listKeys, makeKey, removeKey, shared } from './share';
 import { cancelCodexLogin, closeProviders, connections, forgetConnections, listModels, loginState, startCodexLogin } from './providers';
 
 (globalThis as any).AI_SDK_LOG_WARNINGS = false;
@@ -58,6 +68,7 @@ const api = new Hono();
 api.get('/boot', async (c) => c.json({
   settings: getSettings(), models: listModels(), projects: projects.list(), threads: threads.list(), running: allRunning(),
   memories: memories.list(), prompts: prompts.list(), styles: styles.list(), components: components.list(),
+  schedules: schedules.list(), servers: listServers(), notices: notices.list(),
 }));
 api.get('/models', (c) => c.json(listModels()));
 
@@ -98,9 +109,65 @@ api.get('/events', (c) => streamSSE(c, async (s) => {
   const ended = new Promise<void>((r) => { release = r; });
   const off = onEvent((e) => { void s.writeSSE({ data: JSON.stringify(e) }).catch(() => {}); });
   const beat = setInterval(() => void s.writeSSE({ event: 'ping', data: '' }).catch(() => {}), 25_000);
-  s.onAbort(() => { off(); clearInterval(beat); release(); });
+  const w = c.req.query('w'), left = w ? windowOpen(w) : () => {};
+  s.onAbort(() => { off(); left(); clearInterval(beat); release(); });
   await ended;
 }));
+
+/* what the assistant does in the app */
+const noCard = (c: Context) => c.json({ error: 'This card no longer exists.' }, 404);
+api.post('/messages/:id/app', async (c) => { const b = await body(c), m = decide(c.req.param('id'), Array.isArray(b.yes) ? b.yes.map(Number) : []); return m ? c.json(m) : noCard(c); });
+api.post('/messages/:id/app/stop', (c) => { stopActions(c.req.param('id')); return c.json({ ok: true }); });
+api.post('/messages/:id/app/:n/undo', (c) => { const m = undoAction(c.req.param('id'), Number(c.req.param('n'))); return m ? c.json(m) : noCard(c); });
+
+/* speech files for Live */
+onVoiceEvent(emit);
+api.get('/voice', async (c) => c.json({ packs: packs(), secure: await secureAddress(PORT) }));
+api.post('/voice/:pack', async (c) => { const key = String((await body(c)).key ?? '').trim(); fetchPack(c.req.param('pack'), key || undefined); return c.json(packs()); });
+api.post('/voice/:pack/stop', (c) => { stopPack(c.req.param('pack')); return c.json(packs()); });
+api.delete('/voice/:pack', (c) => { removePack(c.req.param('pack')); return c.json(packs()); });
+api.get('/voice/:pack/:file', (c) => {
+  const f = voiceFile(c.req.param('pack'), c.req.param('file'));
+  if (!f) return c.json({ error: 'This voice is not downloaded yet.' }, 404);
+  return c.body(Readable.toWeb(f.stream()) as ReadableStream, 200, { 'Content-Type': c.req.param('file').endsWith('.json') ? 'application/json' : 'application/octet-stream', 'Content-Length': String(f.size), 'Cache-Control': 'private, max-age=31536000, immutable' });
+});
+
+/* scheduled tasks and notifications */
+const tried = <T>(f: () => T): T => { try { return f(); } catch (e) { throw new RequestError((e as Error).message); } };
+api.post('/schedules', async (c) => { const b = await body(c); return c.json(tried(() => saveSchedule(b))); });
+api.patch('/schedules/:id', async (c) => { const b = await body(c); return c.json(tried(() => saveSchedule(b, c.req.param('id')))); });
+api.delete('/schedules/:id', (c) => c.json(removeSchedule(c.req.param('id'))));
+api.post('/schedules/:id/run', (c) => { void start(c.req.param('id')); return c.json({ ok: true }); });
+api.post('/schedules/:id/stop', (c) => { stopSchedule(c.req.param('id')); return c.json({ ok: true }); });
+api.post('/seen', async (c) => { const b = await body(c); if (b.window) { windowSeen(String(b.window), !!b.visible); if (b.visible && validZone(b.zone)) saveZone(b.zone); } if (b.id || b.path || b.all) { notices.seen(b.all ? {} : { id: b.id && String(b.id), path: b.path && String(b.path) }); tellNotices(); } return c.json({ ok: true }); });
+api.get('/push', async (c) => c.json({ key: publicKey(), devices: listDevices(), secure: await secureAddress(PORT) }));
+api.post('/push', async (c) => { const d = addDevice(await body(c)); return d ? c.json(d) : c.json({ error: 'This browser uses a push service the app does not know.' }, 400); });
+api.post('/push/test', async (c) => { const r = await push({ title: 'Notifications work', body: 'This is how AI Chat tells you when something is ready.', path: '/settings/notifications' }, String((await body(c)).endpoint)); return r.sent ? c.json(r) : c.json({ error: r.error ?? 'This device is not switched on yet.' }, 400); });
+api.post('/push/remove', async (c) => c.json(removeDevice(String((await body(c)).id))));
+
+/* tools of other services, and this app as a tool for others */
+onTools(emit);
+api.use('/tools/*', async (c, next) => {
+  if (c.req.method !== 'GET' && !(await isOwner(getConnInfo(c).remote.address ?? '', (n) => c.req.header(n)))) return c.json({ error: 'Only the owner of the computer AI Chat runs on can change this.' }, 403);
+  return next();
+});
+api.get('/tools/state', async (c) => c.json({ servers: listServers(), keys: listKeys(), secure: await secureAddress(PORT) }));
+api.post('/tools/servers', async (c) => { const b = await body(c); try { if (b.config) { let l = listServers(); for (const s of tried(() => readConfig(String(b.config))).slice(0, 20)) l = await saveServer(s); return c.json(l); } return c.json(await saveServer(b)); } catch (e) { throw new RequestError((e as Error).message); } });
+api.delete('/tools/servers/:id', (c) => c.json(removeServer(c.req.param('id'))));
+api.post('/tools/servers/:id/on', async (c) => c.json(await switchServer(c.req.param('id'), !!(await body(c)).on)));
+api.post('/tools/servers/:id/retry', async (c) => c.json(await retryServer(c.req.param('id'))));
+api.post('/tools/servers/:id/rule', async (c) => { const b = await body(c); return c.json(setRule(c.req.param('id'), b.tool ?? null, b.rule ?? null)); });
+api.post('/tools/servers/:id/signin', async (c) => {
+  // Services only send people back to a secure address, so that one is used when there is one.
+  const here = new URL(c.req.header('origin') ?? `http://localhost:${PORT}`).origin, to = here.startsWith('https:') || /\/\/(localhost|127\.0\.0\.1)/.test(here) ? here : (await secureAddress(PORT)) ?? here;
+  try { return c.json({ url: await startSignIn(c.req.param('id'), to) }); } catch (e) { throw new RequestError((e as Error).message); }
+});
+api.post('/tools/servers/:id/signout', (c) => c.json(signOut(c.req.param('id'))));
+api.get('/tools/signed-in', async (c) => {
+  try { if (!c.req.query('code')) throw new Error(c.req.query('error_description') ?? 'The sign-in was cancelled.'); const id = await finishSignIn(c.req.query('state') ?? '', c.req.query('code')!); return c.redirect(`/settings/tools?ready=${encodeURIComponent(id)}`); } catch (e) { return c.redirect(`/settings/tools?problem=${encodeURIComponent((e as Error).message.slice(0, 200))}`); }
+});
+api.post('/tools/keys', async (c) => { const b = await body(c); return c.json(makeKey(b.name, b.level)); });
+api.delete('/tools/keys/:id', (c) => c.json(removeKey(c.req.param('id'))));
 
 /* threads */
 api.get('/threads/:id', (c) => {
@@ -122,7 +189,7 @@ api.patch('/threads/:id', async (c) => {
 api.post('/threads/:id/retitle', async (c) => { await retitle(c.req.param('id')); return c.json(threads.get(c.req.param('id'))); });
 api.delete('/threads/:id', (c) => {
   const id = c.req.param('id');
-  stop(running(id));
+  stopThread(id);
   threads.remove(id);
   emit({ type: 'thread-removed', id });
   return c.json({ ok: true });
@@ -149,7 +216,8 @@ api.post('/threads/:id/fork', async (c) => {
 api.patch('/messages/:id', async (c) => {
   const m = messages.get(c.req.param('id'));
   if (!m) return c.json({ error: 'Message not found.' }, 404);
-  const { ui, suggest } = await body(c);
+  const { ui, suggest, heard } = await body(c);
+  if (typeof heard === 'string' && m.role === 'assistant') m.metadata.heard = heard.slice(0, 8000);
   if (ui) m.metadata.ui = { ...m.metadata.ui, ...ui };
   if (suggest) { m.metadata.suggest = { ...m.metadata.suggest, ...suggest }; emit({ type: 'message', message: m }); }
   messages.save(m, threads.get(m.threadId)?.temporary);
@@ -216,9 +284,17 @@ api.post('/projects/:id/files', async (c) => {
 api.delete('/projects/:id/files/:file', (c) => { projects.removeFile(c.req.param('file')); return c.json(projects.files(c.req.param('id'))); });
 
 /* small collections */
-api.post('/memories', async (c) => c.json(memories.add((await body(c)).text)));
-api.patch('/memories/:id', async (c) => c.json(memories.update(c.req.param('id'), (await body(c)).text)));
-api.delete('/memories/:id', (c) => c.json(memories.remove(c.req.param('id'))));
+const memoryNews = () => { const list = memories.list(); emit({ type: 'memories', memories: list }); return list; };
+api.post('/memories', async (c) => { const text = String((await body(c)).text ?? '').trim().slice(0, 1000); if (!text) return c.json({ error: 'Write what to remember.' }, 400); memories.add(text); return c.json(memoryNews()); });
+api.patch('/memories/:id', async (c) => { memories.update(c.req.param('id'), String((await body(c)).text ?? '').slice(0, 1000)); return c.json(memoryNews()); });
+api.delete('/memories/:id', (c) => { memories.remove(c.req.param('id')); return c.json(memoryNews()); });
+api.delete('/memories', (c) => { memories.clear(); return c.json(memoryNews()); });
+api.post('/messages/:id/memory/:n/undo', (c) => {
+  const m = messages.get(c.req.param('id')), note = m?.metadata.memory?.[Number(c.req.param('n'))];
+  if (!m || !note) return c.json({ error: 'This can no longer be taken back.' }, 404);
+  if (!note.undone) { undoMemory(note); messages.save(m, threads.get(m.threadId)?.temporary); emit({ type: 'message', message: m }); }
+  return c.json(memoryNews());
+});
 api.post('/prompts', async (c) => c.json(prompts.save(await body(c))));
 api.delete('/prompts/:id', (c) => c.json(prompts.remove(c.req.param('id'))));
 api.post('/styles', async (c) => c.json(styles.save(await body(c))));
@@ -228,7 +304,7 @@ api.delete('/components/:id', (c) => c.json(components.remove(c.req.param('id'))
 api.get('/usage', (c) => c.json(usage.list()));
 api.get('/export', (c) => {
   c.header('Content-Disposition', `attachment; filename="ai-chat-${new Date().toLocaleDateString('en-CA')}.json"`);
-  return c.json({ exported: new Date().toISOString(), settings: getSettings(), projects: projects.list(), memories: memories.list(), prompts: prompts.list(), styles: styles.list(), components: components.list(), files: files.list().map((f) => ({ ...f, preview: undefined, data: files.get(f.id)!.data, comments: comments.list(f.id) })), threads: threads.list().map((t) => ({ ...t, messages: messages.list(t.id).map((m) => ({ ...m, parts: m.parts.map((p) => { const b = p.type === 'file' ? uploads.read(p.url) : undefined; return b ? { ...p, url: `data:${p.mediaType};base64,${b.toString('base64')}` } : p; }) })) })) });
+  return c.json({ exported: new Date().toISOString(), settings: getSettings(), projects: projects.list(), memories: memories.list(), prompts: prompts.list(), styles: styles.list(), components: components.list(), schedules: schedules.list(), files: files.list().map((f) => ({ ...f, preview: undefined, data: files.get(f.id)!.data, comments: comments.list(f.id) })), threads: threads.list().map((t) => ({ ...t, messages: messages.list(t.id).map((m) => ({ ...m, parts: m.parts.map((p) => { const b = p.type === 'file' ? uploads.read(p.url) : undefined; return b ? { ...p, url: `data:${p.mediaType};base64,${b.toString('base64')}` } : p; }) })) })) });
 });
 
 /* connections */
@@ -254,12 +330,15 @@ api.post('/endpoints', async (c) => {
 api.delete('/endpoints/:id', (c) => { saveEndpoints(getEndpoints().filter((e) => e.id !== c.req.param('id'))); forgetConnections(); return c.json({ ok: true }); });
 
 app.route('/api', api);
+app.all('/mcp/run/:token', (c) => (/^(::ffff:)?127\.0\.0\.1$|^::1$/.test(getConnInfo(c).remote.address ?? '') && !c.req.header('x-forwarded-for') ? gateway(c.req.param('token'), c.req.raw) : c.text('Not here', 403)));
+app.all('/mcp', (c) => shared(c.req.raw));
 
 /* the app itself */
 app.use(compress());
 const root = relative(process.cwd(), DIST) || '.';
 app.use('/assets/*', async (c, next) => { await next(); if (c.res.ok) c.header('Cache-Control', 'public, max-age=31536000, immutable'); });
 app.use('/sandbox/*', async (c, next) => { await next(); c.header('Cache-Control', c.req.query('v') ? 'public, max-age=31536000, immutable' : 'no-cache'); });
+app.use('/sw.js', async (c, next) => { await next(); c.header('Cache-Control', 'no-cache'); });
 app.use('*', serveStatic({ root }));
 app.get('*', serveStatic({ path: join(root, 'index.html') }));
 
@@ -269,12 +348,14 @@ repairFiles();
 uploads.sweep();
 const server = serve({ fetch: app.fetch, port: PORT, hostname: '0.0.0.0' }, () => {
   const tail = Object.values(networkInterfaces()).flat().find((i) => i?.family === 'IPv4' && trusted(i.address) && !i.internal)?.address;
+  startClock();
+  connectAll();
   console.log(`AI Chat is running\n  http://localhost:${PORT}${tail ? `\n  http://${tail}:${PORT}` : ''}`);
 });
 server.on('error', (e: NodeJS.ErrnoException) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. Start with another one: PORT=4860 npm start` : e.message);
   process.exit(1);
 });
-const bye = () => { void closeProviders().finally(() => { server.close(); process.exit(0); }); };
+const bye = () => { stopClock(); void Promise.all([closeProviders(), closeAll()]).finally(() => { server.close(); process.exit(0); }); };
 process.on('SIGINT', bye);
 process.on('SIGTERM', bye);

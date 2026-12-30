@@ -62,6 +62,36 @@ Ask up to three models at once, read the answers side by side, and continue from
 
 <img src="docs/images/compare.webp" alt="Three models answering the same question next to each other">
 
+### Talk to it, face to face
+
+Press the wave button and start talking. An animated avatar steps up behind the message box, listens, and answers aloud, in Persian or English.
+
+- **It behaves like someone in the room.** It nods while you speak, waits when you leave a sentence hanging, lowers its voice when you start to talk and stops when you mean it. It knows how much of its answer you heard.
+- **It shows feelings.** The model chooses them, and they move the face, the body and the gestures.
+- **It shows you things.** For a chart, a plan or a table it steps aside, looks at it and talks you through it. The conversation is written in the chat behind it.
+- **Your voice stays with you.** Hearing and speaking run in your browser. The first time, the app offers to download the small models (about 82 MB).
+- **Or only dictate.** The microphone button writes what you say into the message while you say it.
+
+The microphone needs an `https` address, or the computer the app runs on. With Tailscale: `sudo tailscale serve --bg --https=8448 http://127.0.0.1:4850`. The app finds that address and offers it.
+
+### Let it run the app, and let your chats work together
+
+- **Ask for any change.** "Make the text bigger and use the dark theme" or "tidy up my travel chats". A card shows what will change, nothing happens until you approve, and most changes can be undone.
+- **Mention a chat with `@`.** The assistant reads it, asks it questions and waits for its answer, also when that chat is still busy.
+- **Split up big jobs.** It can open new chats for the parts of a task, wait for all of them and bring the results together. You set how many messages chats may exchange.
+
+### Let it work while you are away
+
+- **Scheduled tasks.** "Every morning at 8, summarise the news about solar power", or "check this page every 6 hours and tell me only if it changed". Results collect in one chat, or a new one each time. What was missed while the computer was off is done once it is back.
+- **Reminders.** "Remind me in 20 minutes to call Sara."
+- **Notifications on your devices.** For finished tasks, for steps that need your approval, and for long answers when no window is open. They need the `https` address described above, and on an iPhone the app has to be added to the Home Screen first.
+
+### Connect your other tools, over MCP
+
+- **Add any [MCP](https://modelcontextprotocol.io) server.** By address with its own sign-in page, as a program on your computer, or by pasting the JSON from its instructions. Every model can use it.
+- **You stay in charge.** Tools that say they only read run at once. All others wait on a card that says in plain words what will happen. For each tool you choose: runs, asks, or off.
+- **AI Chat is an MCP server too.** Give Claude Code or another program its own key under **Settings → Tools**, and it can search your chats, read your files or ask one of your chats. The address is `/mcp`.
+
 ### Persian and right-to-left, done properly
 
 Direction, digits, charts and sliders all follow the language of the answer.
@@ -84,7 +114,7 @@ Open it from any device on your [Tailscale](https://tailscale.com) network.
 | **Files** | Paste or drop pictures and files exactly where the cursor is |
 | **Thinking** | Adjustable depth, with the model's reasoning in a block you can open |
 | **Text** | Code highlighting, formulas, diagrams, web search |
-| **Personal** | Memory, saved prompts, writing styles, your own instructions |
+| **Personal** | Memory that fills itself from your chats and shows every note it saves, saved prompts, writing styles, your own instructions |
 | **Look** | Light and dark, any accent colour, fonts, sizes, spacing, backgrounds, motion |
 
 Answers keep going when you close the tab, and are there when you come back.
@@ -122,6 +152,9 @@ Use counts towards the limits of your own plan, and each provider's terms apply.
 
 - **Your data stays with you.** Chats, files and settings are stored on your computer. A message leaves it only to reach the model you picked.
 - **Not open to the internet.** The app answers only the computer it runs on and devices on your Tailscale network. There is no login, so anyone on that network can use it.
+- **You approve what it changes.** The assistant can prepare changes in the app, but only you can carry them out. It never handles passwords or keys. A chat you did not mention is only read or asked after your approval.
+- **Tools keep their distance.** Keys and sign-ins for connected services stay on your computer and are never shown again or given to a model. A program you add runs with the rights of your account, so only the owner of the computer can add one, and Tailscale confirms who that is. Whether a tool "only reads" is what its maker says, so connect services you trust.
+- **Notifications are encrypted.** The company behind your browser delivers them, but cannot read them.
 - **Generated code is sealed off.** Components written by a model run in an isolated frame with no network, no storage and no access to the app.
 
 Your data is in `~/.local/share/weft` (the app's first name). To make a copy, use **Settings → Data → Export**.
@@ -157,7 +190,7 @@ You decide how far it goes: text only, interactive when it helps, or always inte
 | `AICHAT_DATA` | `~/.local/share/weft` | Where chats and files are stored |
 
 ```text
-server/        Hono server: models, answers, prompt, SQLite storage
+server/        Hono server: models, answers, schedules, MCP, notifications, SQLite storage
 shared/        Types used by both sides
 src/ui/        Screens
 src/genui/     Ready-made components and their examples
@@ -175,5 +208,14 @@ tests/         Unit tests
 ## License
 
 [MIT](LICENSE). Use it, change it and share it, as long as the copyright notice stays with it. The bundled Vazirmatn fonts keep their own license.
+
+Live uses other people's work, under their own terms. The models are not part of this repository; the app downloads them when you ask for it.
+
+| Part | From | License |
+|---|---|---|
+| Avatar | [visi](https://github.com/joshkim456/visi) | MIT |
+| Hearing | [tinyasr](https://github.com/dkaraush/tinyasr), with its `en-fa` model | GPL-3.0-or-later |
+| Persian voice | Powered by [tiny-ava](https://huggingface.co/mehdi-hf/tiny-ava) (Mehdi Allahyari / OncillaAI). `src/live/ava.worker.js` is adapted from its demo | Model CC BY 4.0, code Apache-2.0 |
+| English voices | [Phonon 4.5m](https://huggingface.co/gradium/phonon-4.5m-en-9voices) by Gradium | CC BY-NC 4.0, not for commercial use |
 
 AI Chat is an independent project. It is not made or endorsed by Anthropic, OpenAI or any other provider named here.

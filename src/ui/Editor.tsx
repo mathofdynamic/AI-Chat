@@ -6,13 +6,19 @@ import { toast } from '../lib/store';
  * The writing surface. Files are part of the sentence: they go in where the cursor is, move with the
  * text, can be deleted with Backspace and are sent in the same place.
  */
-export type Piece = { type: 'text'; text: string } | { type: 'upload'; id: string } | { type: 'data-file'; data: any };
+export type Piece = { type: 'text'; text: string } | { type: 'upload'; id: string } | { type: 'data-file'; data: any } | { type: 'data-chat'; data: { id: string; title: string } };
 export interface EditorHandle {
   read(): Piece[];
   write(p: Piece[]): void;
   text(t: string): void;
   addFiles(f: Iterable<File>, at?: { x: number; y: number }): void;
   focus(): void;
+  /** Puts a chat in the place of the @words before the cursor. */
+  mention(c: { id: string; title: string }): void;
+  /** Types text where the cursor is. */
+  insert(t: string): void;
+  /** Words that are being spoken: they stand in the text at once and may still change until the end. */
+  spoken(t: string | null, final?: boolean): void;
 }
 const held = new Map<string, any>(); // older text files, stored inside the message itself
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -24,6 +30,15 @@ function chip(id: string) {
   return `<span class="att" contenteditable="false" dir="ltr" data-up="${id}" data-state="${u?.state ?? 'done'}" style="--p:${u?.progress ?? 1}" title="${esc(name)}"><span class="att-pic">${u?.preview ? `<img src="${esc(u.preview)}" alt="">` : DOC}<svg class="att-ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle class="v" cx="12" cy="12" r="9" pathLength="1"/></svg></span><span class="att-name">${esc(name)}</span><span class="att-x" role="button" aria-label="Remove ${esc(name)}"><svg viewBox="0 0 20 20"><path d="M6 6l8 8M14 6l-8 8"/></svg></span></span>`;
 }
 
+const chatChip = (c: { id: string; title: string }) => `<span class="att att-chat" contenteditable="false" data-chat="${esc(c.id)}" data-title="${esc(c.title)}" title="${esc(c.title)}"><span class="att-at">@</span><span class="att-name" dir="auto">${esc(c.title)}</span><span class="att-x" role="button" aria-label="Remove ${esc(c.title)}"><svg viewBox="0 0 20 20"><path d="M6 6l8 8M14 6l-8 8"/></svg></span></span>`;
+/** The words after an @ that the cursor stands behind. */
+function atWords(box: Node | null): { node: Text; from: number; to: number; q: string } | null {
+  const s = getSelection(), n = s?.anchorNode;
+  if (!s?.isCollapsed || n?.nodeType !== 3 || !box?.contains(n)) return null;
+  const m = n.nodeValue!.slice(0, s.anchorOffset).match(/(?:^|[\s\u00a0(])@([^@\n]{0,40})$/);
+  return m ? { node: n as Text, from: s.anchorOffset - m[1]!.length - 1, to: s.anchorOffset, q: m[1]!.replace(/\u00a0/g, ' ') } : null;
+}
+
 function read(root: Node): Piece[] {
   const out: Piece[] = [];
   const add = (t: string) => { const l = out[out.length - 1]; if (l?.type === 'text') l.text += t; else out.push({ type: 'text', text: t }); };
@@ -31,7 +46,8 @@ function read(root: Node): Piece[] {
     if (c.nodeType === 3) add(c.nodeValue!.replace(/\u00a0/g, ' ').replace(/\u200b/g, ''));
     else if (c instanceof HTMLElement) {
       const id = c.dataset.up;
-      if (id) out.push(held.has(id) ? { type: 'data-file', data: held.get(id) } : { type: 'upload', id });
+      if (c.dataset.chat) out.push({ type: 'data-chat', data: { id: c.dataset.chat, title: c.dataset.title ?? '' } });
+      else if (id) out.push(held.has(id) ? { type: 'data-file', data: held.get(id) } : { type: 'upload', id });
       else if (c.tagName === 'BR') add('\n');
       else { if (/^(DIV|P)$/.test(c.tagName) && out.length) add('\n'); walk(c); }
     }
@@ -49,18 +65,20 @@ export function toContent(p: Piece[]) {
   if (last?.type === 'text') last.text = last.text.trimEnd();
   return out.filter((x) => x.type !== 'text' || x.text);
 }
-export const fromParts = (parts: any[]): Piece[] => parts.flatMap((p): Piece[] => (p.type === 'text' ? [{ type: 'text', text: p.text }] : p.type === 'file' ? [{ type: 'upload', id: fromPart(p).id }] : p.type === 'data-file' ? [p] : []));
+export const fromParts = (parts: any[]): Piece[] => parts.flatMap((p): Piece[] => (p.type === 'text' ? [{ type: 'text', text: p.text }] : p.type === 'file' ? [{ type: 'upload', id: fromPart(p).id }] : p.type === 'data-file' || p.type === 'data-chat' ? [p] : []));
 
 export const Editor = forwardRef<EditorHandle, {
   placeholder: string; dir: 'auto' | 'ltr' | 'rtl'; label: string; rtl?: boolean; locked?: boolean; initial?: Piece[];
-  onChange: (p: Piece[]) => void; onKeyDown?: (e: React.KeyboardEvent) => void;
-}>(function Editor({ placeholder, dir, rtl, label, locked, initial, onChange, onKeyDown }, ref) {
+  onChange: (p: Piece[]) => void; onKeyDown?: (e: React.KeyboardEvent) => void; onAt?: (q: string | null) => void;
+}>(function Editor({ onAt, placeholder, dir, rtl, label, locked, initial, onChange, onKeyDown }, ref) {
   const box = useRef<HTMLDivElement>(null), caret = useRef<Range | null>(null), [empty, setEmpty] = useState(true);
+  const at = useRef(onAt), voice = useRef<HTMLElement | null>(null);
+  at.current = onAt;
   const changed = () => { const p = read(box.current!); setEmpty(!p.some((x) => x.type !== 'text' || x.text.replace(/\n$/, ''))); onChange(p); };
 
   // The cursor is remembered, because picking a file moves the focus away.
   useEffect(() => {
-    const f = () => { const s = getSelection(); if (s?.rangeCount && box.current?.contains(s.anchorNode)) caret.current = s.getRangeAt(0).cloneRange(); };
+    const f = () => { const s = getSelection(); if (s?.rangeCount && box.current?.contains(s.anchorNode)) caret.current = s.getRangeAt(0).cloneRange(); if (box.current?.contains(document.activeElement)) at.current?.(atWords(box.current)?.q ?? null); };
     document.addEventListener('selectionchange', f);
     return () => document.removeEventListener('selectionchange', f);
   }, []);
@@ -102,11 +120,32 @@ export const Editor = forwardRef<EditorHandle, {
   };
   const write = (p: Piece[]) => {
     const b = box.current!;
-    b.innerHTML = p.map((x) => { if (x.type === 'text') return esc(x.text).replace(/\n/g, '<br>'); if (x.type === 'upload') return chip(x.id); const id = `h${Math.random().toString(36).slice(2, 10)}`; held.set(id, x.data); return chip(id); }).join('');
+    b.innerHTML = p.map((x) => { if (x.type === 'text') return esc(x.text).replace(/\n/g, '<br>'); if (x.type === 'upload') return chip(x.id); if (x.type === 'data-chat') return chatChip(x.data); const id = `h${Math.random().toString(36).slice(2, 10)}`; held.set(id, x.data); return chip(id); }).join('');
     caret.current = null;
     changed();
   };
-  useImperativeHandle(ref, () => ({ read: () => read(box.current!), write, text: (t) => { write([{ type: 'text', text: t }]); place(null); }, addFiles, focus: () => { place(caret.current); } }));
+  useImperativeHandle(ref, () => ({ read: () => read(box.current!), write, text: (t) => { write([{ type: 'text', text: t }]); place(null); }, addFiles, focus: () => { place(caret.current); },
+    mention: (c) => { place(caret.current); const w = atWords(box.current); if (w) { const r = document.createRange(); r.setStart(w.node, w.from); r.setEnd(w.node, w.to); place(r); } insert(`${chatChip(c)}&nbsp;`);
+      // The browser may leave the cursor in front of the new piece. It belongs behind it.
+      const s = getSelection(), chips = [...box.current!.querySelectorAll<HTMLElement>(`[data-chat="${c.id}"]`)], here = s?.rangeCount ? s.getRangeAt(0) : null, el = here ? chips.findLast((x) => { const r = document.createRange(); r.selectNode(x); return Math.abs([...box.current!.childNodes].indexOf(x) - (here.startContainer === box.current ? here.startOffset : [...box.current!.childNodes].findIndex((n) => n.contains(here.startContainer)))) <= 2; }) ?? chips.at(-1) : chips.at(-1);
+      if (el) { let after = el.nextSibling; if (after?.nodeType !== 3) { after = document.createTextNode('\u00a0'); el.after(after); } const r = document.createRange(); r.setStart(after, Math.min(1, after.textContent!.length)); r.collapse(true); place(r); caret.current = r.cloneRange(); }
+      changed(); at.current?.(null); },
+    spoken: (t, final) => {
+      const b = box.current!;
+      if (t === null) { voice.current?.remove(); voice.current = null; changed(); return; }
+      if (!voice.current || !b.contains(voice.current)) {
+        if (!t) return;
+        const r = place(caret.current), el = document.createElement('span');
+        el.className = 'spoken'; r.deleteContents(); r.insertNode(el); voice.current = el;
+      }
+      const el = voice.current, prev = el.previousSibling, next = el.nextSibling;
+      el.textContent = `${prev && !/\s$/.test(prev.textContent ?? '') ? ' ' : ''}${t}${next && next.textContent && !/^\s/.test(next.textContent) ? ' ' : ''}`;
+      const r = document.createRange();
+      if (final) { const words = document.createTextNode(el.textContent!); el.replaceWith(words); voice.current = null; r.setStart(words, words.length); } else r.setStartAfter(el);
+      r.collapse(true); place(r); b.scrollTop = b.scrollHeight;
+      changed();
+    },
+    insert: (t) => { const r = place(caret.current), before = r.startContainer.nodeType === 3 ? r.startContainer.nodeValue!.slice(0, r.startOffset) : ''; document.execCommand('insertText', false, before && !/\s$/.test(before) && t !== '@' ? ` ${t}` : t); changed(); } }));
   useEffect(() => { if (initial?.length) write(initial); }, []);
 
   return (

@@ -90,7 +90,7 @@ export function Palette() {
   useEffect(() => { setAt(0); if (q.trim().length < 2) { setHits([]); return; } let old = false; const t = setTimeout(() => void api(`/search?q=${encodeURIComponent(q)}`).then((h) => { if (!old) setHits(h); }).catch(() => {}), 120); return () => { old = true; clearTimeout(t); }; }, [q]);
   const ql = q.trim().toLowerCase(), has = (s: string) => s.toLowerCase().includes(ql);
   const items = useMemo(() => {
-    const cmd = [['New chat', '/'], ['New project', '/p/new'], ['Files', '/files'], ['Components', '/components'], ['Appearance', '/settings/look'], ['Instructions, styles and memory', '/settings/assistant'], ['Models and sign-in', '/settings/models'], ['Saved prompts', '/settings/prompts'], ['Usage', '/settings/usage'], ['Data and export', '/settings/data']] as const;
+    const cmd = [['New chat', '/'], ['New project', '/p/new'], ['Files', '/files'], ['Scheduled', '/schedule'], ['Components', '/components'], ['Appearance', '/settings/look'], ['Instructions, styles and memory', '/settings/assistant'], ['Models and sign-in', '/settings/models'], ['Saved prompts', '/settings/prompts'], ['Tools and MCP', '/settings/tools'], ['Notifications', '/settings/notifications'], ['Usage', '/settings/usage'], ['Data and export', '/settings/data']] as const;
     return [
       ...threads.filter((t) => !t.temporary && (ql ? has(t.title) : !t.archived)).slice(0, ql ? 8 : 7).map((t) => ({ k: `t${t.id}`, group: ql ? 'Conversations' : 'Recent', label: t.title || 'New conversation', note: '', to: `/c/${t.id}` })),
       ...(files ?? []).filter((f) => ql && has(f.title)).slice(0, 6).map((f) => ({ k: `f${f.id}`, group: 'Files', label: f.title, note: '', to: `/f/${f.id}` })),

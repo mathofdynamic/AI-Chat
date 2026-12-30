@@ -5,6 +5,7 @@ import type { AppEvent, ChatMessage, FileNote, Thread } from '../shared/types';
 import { segments } from '../src/lib/segments';
 import { all, getSettings, messages, newId, one, run, threads, tx, uploads } from './db';
 import { commentPrompt } from './file-prompt';
+import { actionsForModel } from './control';
 import { findModel, noteAuthFailure, resolveModel } from './providers';
 
 type Row = Record<string, any>;
@@ -107,7 +108,7 @@ export function keepFiles(m: ChatMessage, thread: Thread, path: ChatMessage[]) {
   const notes: Record<string, FileNote> = {}, known = filesIn(path);
   for (const s of found) {
     if (s.type === 'text') continue;
-    const x = s as Extract<typeof s, { type: 'file' | 'edit' | 'suggest' }>;
+    const x = s as Extract<typeof s, { type: 'file' | 'edit' | 'suggest' | 'remember' | 'app' }>;
     try {
       if (x.type === 'file' && x.kind) {
         const data = readFile(x.kind, x.code, pictures);
@@ -138,15 +139,18 @@ export function filesForModel(path: ChatMessage[]): string | undefined {
 /** An earlier answer without the file contents, which the model gets in their current state instead. */
 export function shortened(m: ChatMessage, text: string): string {
   const list = segments(text, false);
-  if (!list.some((s) => s.type === 'file' || s.type === 'edit' || s.type === 'suggest')) return text;
-  return list.map((s) => {
+  if (!list.some((s) => s.type === 'file' || s.type === 'edit' || s.type === 'suggest' || s.type === 'remember' || s.type === 'app')) return m.metadata.app?.length ? `${text}\n\n${actionsForModel(m)}` : text;
+  const card = list.some((s) => s.type === 'app') || !m.metadata.app?.length ? [] : [actionsForModel(m)];
+  return [...list.map((s) => {
     if (s.type === 'text') return s.text;
+    if (s.type === 'remember') return m.metadata.memory?.length ? `[Memory: ${m.metadata.memory.map((x) => `${x.did} "${x.text}"${x.undone ? ', which the user took back: do not save it again' : ''}`).join('; ')}]` : '';
+    if (s.type === 'app') return actionsForModel(m);
     const n = m.metadata.files?.[s.index], what = n && KIND[n.kind].name.toLowerCase();
     if (s.type === 'file') return n?.id ? `[You made the ${what} "${n.title}" (file ${n.id}).]` : `[You tried to make "${s.title}", but it failed.]`;
     if (s.type === 'edit') return n?.count ? `[You changed the ${what} "${n.title}" (file ${n.id}).]` : '[You tried to change a file, but the change did not fit.]';
     if (s.type === 'suggest') { const a = m.metadata.suggest?.[s.index]; return `[You suggested a file. ${a === 'yes' ? 'The user accepted.' : a === 'no' ? 'The user declined.' : 'The user did not react.'}]`; }
     return `\`\`\`${s.type === 'ui' ? 'openui-lang' : s.type}${s.title ? ` title="${s.title}"` : ''}\n${s.code}\n\`\`\``;
-  }).join('\n\n');
+  }), ...card].filter(Boolean).join('\n\n');
 }
 /** What has been suggested so far, so that it is not repeated. */
 export function suggestions(path: ChatMessage[]) {

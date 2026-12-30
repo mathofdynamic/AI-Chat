@@ -12,7 +12,7 @@ import { Thumb } from './Thumb';
 import { SlideView, useWidth } from './Slide';
 import { DownloadItems, KindIcon } from './Work';
 
-type Block = Extract<Segment, { type: 'file' | 'edit' | 'suggest' }>;
+type Block = Extract<Segment, { type: 'file' | 'edit' | 'suggest' | 'remember' | 'app' }>;
 /** A draft that is still being written, read at most a few times a second. */
 function useDraft(kind: FileKind, code: string, open: boolean): FileData {
   const [shown, setShown] = useState(code), at = useRef(0);

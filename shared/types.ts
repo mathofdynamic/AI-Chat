@@ -1,5 +1,7 @@
 /** Types and defaults used by both the server and the browser. */
+import type { ActionNote } from './control';
 import type { FileComment, FileKind, FileMeta } from './files';
+import type { Schedule } from './schedule';
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ProviderId = 'claude' | 'codex' | (string & {});
@@ -62,8 +64,24 @@ export interface MessageMeta {
   files?: Record<string, FileNote>;
   /** What the user did with a suggested file, by block index. */
   suggest?: Record<string, 'yes' | 'no'>;
+  /** What this answer saved to memory, changed or forgot. */
+  memory?: MemoryNote[];
   /** The kind of file the user asked for with a button. */
   make?: FileKind;
+  /** What this answer does or wants to do in the app, in the order it was written. */
+  app?: ActionNote[];
+  /** The results went back to the assistant, so it is not asked to go on twice. */
+  app_done?: boolean;
+  /** The human message that all of this started with. Limits how far chats may go on by themselves. */
+  root?: string;
+  /** How the interface level was set, so an answer can go on in the same way. */
+  ui_level?: UiLevel;
+  /** Spoken in Live. */
+  live?: boolean;
+  /** The part the user heard before they interrupted. */
+  heard?: string;
+  /** A scheduled task found nothing worth telling, so no notification went out. */
+  quiet?: boolean;
 }
 export interface FileNote { id: string; title: string; kind: FileKind; count?: number; skipped?: number; /** The version to go back to. */ before?: string; failed?: string }
 
@@ -75,7 +93,9 @@ export interface ChatMessage {
 /** A file in a message: `url` points at an upload on this server. */
 export interface FilePart { type: 'file'; filename: string; mediaType: string; url: string; size: number }
 export interface SearchHit { threadId: string; messageId: string; title: string; snippet: string; updated: number }
-export interface MemoryItem { id: string; text: string; created: number }
+export interface MemoryItem { id: string; text: string; created: number; updated?: number | null; /** Written by the user, or learned in a chat. */ source: 'you' | 'chat'; threadId?: string | null }
+/** One thing an answer changed in memory. */
+export interface MemoryNote { did: 'saved' | 'changed' | 'forgot'; id: string; text: string; before?: string; undone?: boolean }
 export interface SavedPrompt { id: string; title: string; body: string; created: number }
 export interface Style { id: string; name: string; description: string; instructions: string; created?: number }
 export interface CustomComponent { id: string; name: string; description: string; code: string; props: string; enabled: boolean; created: number }
@@ -98,6 +118,8 @@ export interface SendRequest {
   style: string;
   ui: UiLevel;
   make?: FileKind;
+  /** The answer is spoken aloud by the avatar. */
+  live?: boolean;
 }
 export type UiLevel = 'off' | 'auto' | 'rich';
 
@@ -134,16 +156,42 @@ export interface Settings {
   about: string;
   instructions: string;
   memory: boolean;
+  /** Whether the assistant may save lasting facts without being asked. */
+  memoryAuto: boolean;
   /** Models hidden from the picker. */
   hiddenModels: string[];
   favourites: string[];
+  /** Whether the assistant may operate the app. Every change still needs the user's approval. */
+  control: 'ask' | 'off';
+  /** Whether chats may ask each other. */
+  talk: boolean;
+  talkLimit: number;
+  /** The language of the microphone button in the message box. */
+  dictateLang: 'fa' | 'en';
+  liveLang: 'fa' | 'en';
+  liveModel: string;
+  voiceFa: string;
+  voiceEn: string;
+  voiceSpeed: number;
+  livePause: 'quick' | 'normal' | 'patient';
+  liveInterrupt: boolean;
+  avatar: string;
+  avatarMood: string;
+  avatarFeel: number;
+  avatarHue: number;
+  /** The avatar takes on the accent colour of the app. */
+  avatarTint: boolean;
+  /** A notification when a long answer is ready and no window is open. */
+  notifyAnswers: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system', accent: '#2563ff', font: 'geist', textSize: 16, width: 'normal', density: 'comfortable', bubbles: 'soft',
   background: 'threads', starters: true, motion: 'full', thinker: 'grid', sendKey: 'enter', direction: 'auto', reasoning: 'auto', showMeta: true, followups: true,
   autoTitle: true, defaultModel: 'claude:claude-opus-5-6', effort: 'medium', search: false, style: 'normal', ui: 'auto', files: 'auto', customReact: true,
-  disabledComponents: [], name: '', about: '', instructions: '', memory: true, hiddenModels: [], favourites: [],
+  disabledComponents: [], name: '', about: '', instructions: '', memory: true, memoryAuto: true, hiddenModels: [], favourites: [],
+  control: 'ask', talk: true, talkLimit: 12, dictateLang: 'fa', liveLang: 'fa', liveModel: '', voiceFa: 'mana', voiceEn: 'tilly', voiceSpeed: 1, livePause: 'normal', liveInterrupt: true,
+  avatar: 'visitor', avatarMood: 'warm', avatarFeel: 1, avatarHue: 0, avatarTint: false, notifyAnswers: true,
 };
 
 export const BUILTIN_STYLES: Style[] = [
@@ -155,11 +203,35 @@ export const BUILTIN_STYLES: Style[] = [
   { id: 'playful', name: 'Playful', description: 'Warm, light, a little funny', instructions: 'Be warm, vivid and lightly funny, while staying correct and useful. No forced jokes in serious or sad topics.' },
 ];
 
+/** One download Live needs. */
+export interface VoicePack { id: 'stt' | 'fa' | 'en'; size: number; got: number; state: 'none' | 'loading' | 'ready' | 'failed'; error?: string; /** The makers ask everyone to accept their terms first. */ gated?: string; version: string; files: string[] }
+
+/** What a tool may do on its own: run at once, wait for approval, or not be used. */
+export type ToolRule = 'auto' | 'ask' | 'off';
+export interface ToolInfo { name: string; title: string; description: string; /** The service says it only reads. */ reads: boolean; danger: boolean; rule: ToolRule; /** Chosen by the user, not by default. */ chosen: boolean }
+/** A connected MCP server, without its secrets. */
+export interface ToolServer {
+  id: string; name: string; kind: 'http' | 'program'; url?: string; command?: string; headers: string[]; env: string[]; clientId?: string; on: boolean;
+  state: 'ready' | 'connecting' | 'signin' | 'failed' | 'off'; error?: string; signedIn: boolean; tools: ToolInfo[];
+}
+/** A key for another program that uses this app over MCP. */
+export interface AccessKey { id: string; name: string; level: 'read' | 'full'; created: number; last: number | null }
+/** Something the user should see, kept until they have. */
+export interface Notice { id: string; title: string; body: string; path: string; bad: boolean; created: number }
+export interface PushDevice { id: string; name: string; created: number; endpoint: string }
+
 /** One event on the app-wide channel (titles, thread list changes). */
 export type AppEvent =
   | { type: 'thread'; thread: Thread }
   | { type: 'thread-removed'; id: string }
   | { type: 'message'; message: ChatMessage }
+  | { type: 'memories'; memories: MemoryItem[] }
+  /** Something the assistant changed after approval: the parts of the app's state that are new. */
+  | { type: 'changed'; state: Partial<{ settings: Settings; projects: Project[]; prompts: SavedPrompt[]; styles: Style[]; components: CustomComponent[] }> }
+  | { type: 'voice'; packs: VoicePack[] }
+  | { type: 'schedules'; schedules: Schedule[] }
+  | { type: 'tools'; servers: ToolServer[] }
+  | { type: 'notices'; notices: Notice[] }
   | { type: 'file'; file: FileMeta }
   | { type: 'file-removed'; id: string }
   | { type: 'file-changed'; id: string; units: string[] }

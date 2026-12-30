@@ -28,7 +28,7 @@ export const pluck = (force = 1) => { const at = performance.now() / 1000, last 
 export function WeaveField() {
   const accent = useApp((s) => s.settings.accent), theme = useApp((s) => s.settings.theme), kind = useApp((s) => s.settings.background), motion = useApp((s) => s.settings.motion);
   const mouse = useRef({ x: -999, y: -999, px: 0, py: 0 });
-  const born = useRef(performance.now() / 1000);
+  const born = useRef(performance.now() / 1000), hold = useRef<{ y: number; w: number; h: number } | null>(null);
   useEffect(() => {
     const f = (e: PointerEvent) => { mouse.current.x = e.clientX; mouse.current.y = e.clientY; };
     addEventListener('pointermove', f, { passive: true });
@@ -47,7 +47,10 @@ export function WeaveField() {
       g.globalAlpha = 1; return;
     }
     // Loose on both sides, gathered through the composer in the middle like yarn through a loom.
-    const anchor = document.querySelector('.home .composer')?.getBoundingClientRect();
+    // In Live they let go of the message box and glide down to the one the avatar stands behind.
+    const found = (document.querySelector('.stage > .talk:not(.is-mini) .live-box') ?? document.querySelector('.home .composer'))?.getBoundingClientRect(), at = found && { y: found.top + found.height / 2, w: found.width, h: found.height }, was = hold.current, k = still() || !was ? 1 : 0.07;
+    if (at) hold.current = was ? { y: was.y + (at.y - was.y) * (Math.abs(at.y - was.y) < 90 ? 1 - (1 - k) * Math.min(1, Math.abs(at.y - was.y) / 90) : k), w: was.w + (at.w - was.w) * k, h: was.h + (at.h - was.h) * k } : at;
+    const anchor = hold.current && { top: hold.current.y - hold.current.h / 2, width: hold.current.w, height: hold.current.h };
     const cy = anchor ? anchor.top - box.top + anchor.height / 2 : h * 0.5, half = anchor ? anchor.width / 2 : w * 0.25, gate = anchor ? anchor.height * 0.36 : 40;
     // On a phone there is no room beside the box, so the threads run down the screen instead.
     const tall = w < 700, n = tall ? 15 : 23, along = tall ? (anchor?.height ?? 90) / 2 : half, spread = tall ? w * 1.15 : h * 0.98, mouth = tall ? w * 0.34 : gate, mid = tall ? w / 2 : cy;

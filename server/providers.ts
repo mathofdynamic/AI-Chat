@@ -72,7 +72,7 @@ export function listModels(): ModelInfo[] {
 }
 export const findModel = (id: string) => listModels().find((m) => m.id === id);
 
-export interface ModelOptions { effort?: Effort; search?: boolean }
+export interface ModelOptions { effort?: Effort; search?: boolean; /** Local address of the gateway to the connected services. */ tools?: string }
 
 export function resolveModel(id: string, o: ModelOptions = {}): LanguageModel {
   const info = findModel(id);
@@ -86,13 +86,16 @@ export function resolveModel(id: string, o: ModelOptions = {}): LanguageModel {
       env: claudeSignIn(),
       cwd: WORKDIR, logger: quiet, settingSources: [], strictMcpConfig: true, persistSession: false, includePartialMessages: true,
       tools: o.search ? ['WebSearch', 'WebFetch'] : [],
-      allowedTools: o.search ? ['WebSearch', 'WebFetch'] : [],
+      allowedTools: [...(o.search ? ['WebSearch', 'WebFetch'] : []), ...(o.tools ? ['mcp__tools'] : [])],
+      ...(o.tools && { mcpServers: { tools: { type: 'http' as const, url: o.tools } } }),
       effort: effort ?? 'medium', thinking: { type: 'adaptive', display: 'summarized' } as any,
     });
   }
   if (info.provider === 'codex') {
     return codex(name, {
       effort: effort ?? 'medium', summary: 'detailed', approvalPolicy: 'never', sandboxPolicy: 'read-only', autoApprove: false, threadMode: 'stateless',
+      // The gateway has its own approval, so Codex does not have to ask a second time.
+      ...(o.tools && { mcpServers: { tools: { transport: 'http' as const, url: o.tools, toolTimeoutSec: 900 } }, serverRequests: { onMcpElicitation: async (r: any) => ({ action: r.params?.serverName === 'tools' ? 'accept' as const : 'decline' as const, content: {} }) } }),
       configOverrides: {
         web_search: o.search ? 'live' : 'disabled',
         'features.shell_tool': false, 'features.unified_exec': false, 'features.apps': false, 'features.plugins': false,
