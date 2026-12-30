@@ -50,6 +50,8 @@ Tell the assistant what you need, and it decides whether an answer is enough or 
 - **Take them with you.** Download as `.docx`, `.xlsx`, `.pptx`, CSV or PDF. Charts in Excel and PowerPoint stay real charts.
 - **Nothing gets lost.** Every version is kept, and you can keep typing while the AI works on another part.
 
+<img src="docs/images/slides.webp" alt="A presentation about a coffee shop open in the editor, at a slide with a sales chart">
+
 ### Tools written for you
 
 If nothing ready-made fits, the model writes its own React component. Open it at full size, read or copy the code, and save the good ones: every model can use them again by name.
@@ -66,10 +68,12 @@ Ask up to three models at once, read the answers side by side, and continue from
 
 Press the wave button and start talking. An animated avatar steps up behind the message box, listens, and answers aloud, in Persian or English.
 
+<img src="docs/images/live.webp" alt="The avatar stands beside a temperature chart behind the message box, and the sentence it is speaking is marked in the chat">
+
 - **It behaves like someone in the room.** It nods while you speak, waits when you leave a sentence hanging, lowers its voice when you start to talk and stops when you mean it. It knows how much of its answer you heard.
 - **It shows feelings.** The model chooses them, and they move the face, the body and the gestures.
-- **It shows you things.** For a chart, a plan or a table it steps aside, looks at it and talks you through it. The conversation is written in the chat behind it.
-- **Your voice stays with you.** Hearing and speaking run in your browser. The first time, the app offers to download the small models (about 82 MB).
+- **It shows you things.** For a chart, a plan or a table it steps aside, looks at it and talks you through it. The conversation is written in the chat behind it, with the spoken sentence marked.
+- **Your voice stays with you.** Hearing and speaking run in your browser, with small models (about 82 MB). The app offers to download them once, and each browser then fetches them from your computer the first time, with a progress bar. After that, Live needs a few seconds to start.
 - **Or only dictate.** The microphone button writes what you say into the message while you say it.
 
 The microphone needs an `https` address, or the computer the app runs on. With Tailscale: `sudo tailscale serve --bg --https=8448 http://127.0.0.1:4850`. The app finds that address and offers it.
@@ -80,11 +84,15 @@ The microphone needs an `https` address, or the computer the app runs on. With T
 - **Mention a chat with `@`.** The assistant reads it, asks it questions and waits for its answer, also when that chat is still busy.
 - **Split up big jobs.** It can open new chats for the parts of a task, wait for all of them and bring the results together. You set how many messages chats may exchange.
 
+<img src="docs/images/approve.webp" alt="A card with three prepared changes, waiting for approval">
+
 ### Let it work while you are away
 
 - **Scheduled tasks.** "Every morning at 8, summarise the news about solar power", or "check this page every 6 hours and tell me only if it changed". Results collect in one chat, or a new one each time. What was missed while the computer was off is done once it is back.
 - **Reminders.** "Remind me in 20 minutes to call Sara."
 - **Notifications on your devices.** For finished tasks, for steps that need your approval, and for long answers when no window is open. They need the `https` address described above, and on an iPhone the app has to be added to the Home Screen first.
+
+<img src="docs/images/schedule.webp" alt="The Scheduled page: the next 24 hours on a line, and a list of tasks and reminders">
 
 ### Connect your other tools, over MCP
 
@@ -92,17 +100,19 @@ The microphone needs an `https` address, or the computer the app runs on. With T
 - **You stay in charge.** Tools that say they only read run at once. All others wait on a card that says in plain words what will happen. For each tool you choose: runs, asks, or off.
 - **AI Chat is an MCP server too.** Give Claude Code or another program its own key under **Settings → Tools**, and it can search your chats, read your files or ask one of your chats. The address is `/mcp`.
 
+<img src="docs/images/tools.webp" alt="The Tools page: a connected task board, with a rule for each of its tools">
+
 ### Persian and right-to-left, done properly
 
 Direction, digits, charts and sliders all follow the language of the answer.
 
-<img src="docs/images/persian.webp" alt="A Persian answer with an adjustable travel budget">
+<img src="docs/images/persian.webp" alt="A Persian answer with a three-day plan for Shiraz">
 
 ### On your phone too
 
 Open it from any device on your [Tailscale](https://tailscale.com) network.
 
-<img src="docs/images/phones.webp" alt="Three phone screens: a new chat, a decision tool and a Persian trip plan">
+<img src="docs/images/phones.webp" alt="Three phone screens: Live with the avatar, a decision tool and a Persian trip plan">
 
 ### And everything you expect from a chat app
 
@@ -181,7 +191,7 @@ You decide how far it goes: text only, interactive when it helps, or always inte
 |---|---|
 | `npm run build` | Builds the interface. Run it after changing anything in `src/` |
 | `npm start` | Starts the app |
-| `npm test` | Checks every component example, the parsers and the styles |
+| `npm test` | Checks every component example, the parsers, the styles, and the rules for memory, Live, schedules, tools and approvals |
 | `npm run typecheck` | Checks the types |
 
 | Variable | Default | Meaning |
@@ -193,6 +203,7 @@ You decide how far it goes: text only, interactive when it helps, or always inte
 server/        Hono server: models, answers, schedules, MCP, notifications, SQLite storage
 shared/        Types used by both sides
 src/ui/        Screens
+src/live/      Voice, avatar and dictation
 src/genui/     Ready-made components and their examples
 src/sandbox/   What runs inside the sealed frame
 src/lib/       State, streaming and uploads
