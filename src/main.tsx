@@ -53,7 +53,7 @@ function useKeys() {
     const f = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       if (!mod) return;
-      const run = k === 'k' ? () => set({ palette: !get().palette }) : k === 'o' && e.shiftKey ? () => go('/') : k === 'b' && !e.shiftKey ? () => { const v = !get().sidebar; localStorage.aichatSidebar = v ? '1' : '0'; set({ sidebar: v }); } : k === ',' ? () => go('/settings/look') : k === '.' ? () => void stop(Object.keys(get().live)) : null;
+      const run = k === 'k' ? () => set({ palette: !get().palette }) : k === 'o' && e.shiftKey ? () => go('/') : k === 'b' && !e.shiftKey ? () => { const v = !get().sidebar; localStorage.aichatSidebar = v ? '1' : '0'; set({ sidebar: v }); } : k === ',' ? () => go('/settings') : k === '.' ? () => void stop(Object.keys(get().live)) : null;
       if (run) { e.preventDefault(); run(); }
     };
     addEventListener('keydown', f);
@@ -70,7 +70,7 @@ function App() {
   const rail = !sidebar || !!canvas || !!work || area === 'settings' || area === 'f';
   useEffect(() => { document.title = thread?.title ? `${thread.title} · AI Chat` : 'AI Chat'; }, [thread?.title]);
   if (!ready) return <div className="boot"><Thinker mood="thinking" size={38} look="grid" />{offline && <p>Waiting for AI Chat to start on your computer</p>}</div>;
-  const view = area === 'c' && id ? <ThreadView key={id} id={id} /> : area === 'p' && id === 'new' ? <NewProject /> : area === 'p' && id ? <ProjectView id={id} /> : area === 'files' ? <FilesPage /> : area === 'f' && id ? <WorkView key={id} id={id} page /> : area === 'schedule' ? <SchedulePage /> : area === 'memory' ? <MemoryPage at={id} /> : area === 'components' ? <Gallery /> : area === 'settings' ? <SettingsView tab={id ?? 'look'} /> : <Home />;
+  const view = area === 'c' && id ? <ThreadView key={id} id={id} /> : area === 'p' && id === 'new' ? <NewProject /> : area === 'p' && id ? <ProjectView id={id} /> : area === 'files' ? <FilesPage /> : area === 'f' && id ? <WorkView key={id} id={id} page /> : area === 'schedule' ? <SchedulePage /> : area === 'memory' ? <MemoryPage at={id} /> : area === 'components' ? <Gallery /> : area === 'settings' ? <SettingsView tab={id} at={path.split('/')[3]} /> : <Home />;
   return (
     <MotionConfig reducedMotion={motionPref === 'reduced' ? 'always' : 'user'}>
       <div className={`app${phone ? ' phone' : ''}`}>

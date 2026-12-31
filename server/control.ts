@@ -1,4 +1,5 @@
 import { betweenChats, bringsBack, readSetting, sayValue, settingsForModel, SPECS, type ActionNote, type Lookup } from '../shared/control';
+import { PAGES as SETTINGS_PAGES } from '../shared/settings';
 import { jsonLines, KIND } from '../shared/files';
 import { BUILTIN_STYLES, type AppEvent, type ChatMessage, type SendRequest, type Settings, type Thread } from '../shared/types';
 import { ownNames } from '../src/genui/library';
@@ -60,7 +61,7 @@ export function controlPrompt(o: { settings: Settings; thread: Thread; path: Cha
   const { settings: s, thread, path } = o, last = path.findLast((m) => m.role === 'user'), from = last?.parts.find((p) => p.type === 'data-from'), final = last?.parts.some((p) => p.type === 'data-results' && p.data.final);
   if (o.compare) return '';
   const operate = s.control !== 'off', talk = s.talk && !final;
-  if (!operate && !talk) return '# The app\nYou cannot change this app or talk to other chats: the user has switched that off in Settings, Assistant.';
+  if (!operate && !talk) return '# The app\nYou cannot change this app or talk to other chats: the user has switched that off in Settings, Automation.';
   const open = openChats(path), others = threads.list().filter((t) => t.id !== thread.id && !t.archived), near = [...others.filter((t) => open.has(t.id)), ...others.filter((t) => !open.has(t.id)).slice(0, 14)], by = lookup();
   return `# Operating this app
 It is ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: userZone() })} o'clock or a little later on the user's clock.
@@ -87,7 +88,7 @@ ${operate ? `
   - Change one with {"do":"schedule","schedule":"its title", …only what changes…, "on":false}. Only schedule when the user asks for a time, a repetition or a reminder.${schedules.list().length ? ` Existing: ${schedules.list().slice(0, 20).map((x) => `${x.title} (${sayRule(x.rule)}${x.on ? '' : ', off'})`).join('; ')}.` : ''}
 - {"do":"delete","what":"chat|project|file|prompt|style|component|schedule","name":"code or name"}: only when the user clearly asks to delete.
 ## Without approval
-- {"do":"open","page":"settings/look|settings/assistant|settings/interfaces|settings/live|settings/models|settings/prompts|settings/usage|settings/data|settings/tools|settings/notifications|schedule|files|components"} or {"do":"open","chat":"code"}, {"do":"open","file":"title"}, {"do":"open","project":"name"}: shows a button that goes there.
+- {"do":"open","page":"${Object.keys(PAGES).join('|')}"} or {"do":"open","chat":"code"}, {"do":"open","file":"title"}, {"do":"open","project":"name"}: shows a button that goes there.
 - {"do":"look","what":"chats|files|projects|prompts|styles|components|schedules|usage|connections","find":"words"}: you get the list and then go on. For chats, "find" also searches inside messages.
 
 ## Settings
@@ -114,7 +115,7 @@ const words = (v: unknown, max = 200) => String(v ?? '').replace(/\s+/g, ' ').tr
 function read(x: any, thread: Thread, open: Set<string>, s: Settings): Draft {
   const by = lookup(), chatOr = () => { const t = x.chat === 'this' ? thread : findChat(x.chat); if (!t) throw new Error(`The chat “${words(x.chat, 60)}” was not found.`); return t; };
   const project = (v: unknown) => { if (v === null || v === '' || v === 'null') return null; const p = findProject(v); if (!p) throw new Error(`The project “${words(v, 60)}” was not found.`); return p; };
-  if (betweenChats(x.do) ? !s.talk : s.control === 'off') throw new Error('This is switched off in Settings, Assistant.');
+  if (betweenChats(x.do) ? !s.talk : s.control === 'off') throw new Error('This is switched off in Settings, Automation.');
   switch (x.do) {
     case 'set': {
       const r = readSetting(String(x.key), x.value, by);
@@ -191,7 +192,7 @@ function read(x: any, thread: Thread, open: Set<string>, s: Settings): Draft {
   }
   throw new Error('The app has no such action.');
 }
-const PAGES: Record<string, [string, string]> = { 'settings/look': ['Appearance', 'ظاهر'], 'settings/assistant': ['Assistant settings', 'تنظیمات دستیار'], 'settings/interfaces': ['Files and interfaces', 'فایل‌ها و رابط‌ها'], 'settings/live': ['Live and avatar', 'حالت زنده و آواتار'], 'settings/models': ['Models and sign-in', 'مدل‌ها و ورود'], 'settings/prompts': ['Saved prompts', 'پرامپت‌های ذخیره‌شده'], 'settings/usage': ['Usage', 'میزان استفاده'], 'settings/data': ['Data', 'داده‌ها'], 'settings/tools': ['Tools', 'ابزارها'], 'settings/notifications': ['Notifications', 'اعلان‌ها'], schedule: ['Scheduled', 'زمان‌بندی‌ها'], files: ['Files', 'فایل‌ها'], components: ['Components', 'کامپوننت‌ها'] };
+const PAGES: Record<string, readonly [string, string]> = { ...Object.fromEntries(SETTINGS_PAGES.map((p) => [`settings/${p.id}`, [p.en, p.fa] as const])), 'settings/prompts': ['Saved prompts', 'پرامپت‌های ذخیره‌شده'], memory: ['Memory', 'حافظه'], schedule: ['Scheduled', 'زمان‌بندی‌ها'], files: ['Files', 'فایل‌ها'], components: ['Components', 'کامپوننت‌ها'] };
 const LOOKS: Record<string, [string, string]> = { chats: ['your chats', 'گفت‌وگوها'], files: ['your files', 'فایل‌ها'], projects: ['your projects', 'پروژه‌ها'], prompts: ['your saved prompts', 'پرامپت‌ها'], styles: ['your styles', 'سبک‌ها'], components: ['your components', 'کامپوننت‌ها'], schedules: ['your schedule', 'زمان‌بندی‌ها'], usage: ['your usage', 'میزان استفاده'], connections: ['your connections', 'سرویس‌ها'] };
 
 /** Turns the block of a finished answer into the list its card shows. */

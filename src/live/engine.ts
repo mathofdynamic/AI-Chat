@@ -21,7 +21,7 @@ async function fetchFile(pack: VoicePack, name: string, url: string): Promise<Bl
   arrived(pack, name, 0, true);
   try {
     const r = await fetch(url);
-    if (!r.ok || !r.body) throw new Error('A speech file could not be read. Download it again in Settings, Live and avatar.');
+    if (!r.ok || !r.body) throw new Error('A speech file could not be read. Download it again in Settings, Voice and avatar.');
     const parts: BlobPart[] = [], reader = r.body.getReader();
     let got = 0;
     for (;;) { const { value, done } = await reader.read(); if (done) break; parts.push(value as BlobPart); arrived(pack, name, got += value.length, true); }

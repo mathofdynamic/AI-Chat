@@ -156,6 +156,12 @@ Answers keep going when you close the tab, and are there when you come back.
 
 <img src="docs/images/components.webp" alt="The component library, with live examples and a switch for each one">
 
+### Settings you can find
+
+Type a word in the settings search, in English or Persian, and change the setting right in the results. <kbd>Ctrl</kbd> <kbd>K</kbd> finds them too. Anything you changed has a button next to it that brings the default back.
+
+<img src="docs/images/settings.webp" alt="The Appearance page of the settings: a search field, pages in four groups, and a preview that follows every change">
+
 ## Quick start
 
 You need [Node.js](https://nodejs.org) 22.13 or newer, and at least one of the connections below.
@@ -175,8 +181,8 @@ Open **http://localhost:4850**.
 | Service | What you need | How to connect |
 |---|---|---|
 | **Claude** | A Claude plan and [Claude Code](https://code.claude.com/docs) | Run `claude auth login` once |
-| **ChatGPT** | A ChatGPT plan and [Codex CLI](https://github.com/openai/codex) | **Settings → Models and sign-in → Sign in** |
-| **Gemini, Grok, OpenRouter, Ollama and others** | An OpenAI-compatible address, and a key if it asks for one | **Settings → Models and sign-in → Other services** |
+| **ChatGPT** | A ChatGPT plan and [Codex CLI](https://github.com/openai/codex) | **Settings → Models → Sign in** |
+| **Gemini, Grok, OpenRouter, Ollama and others** | An OpenAI-compatible address, and a key if it asks for one | **Settings → Models → Another service** |
 
 Use counts towards the limits of your own plan, and each provider's terms apply.
 

@@ -2,9 +2,9 @@ import { AnimatePresence, motion } from 'motion/react';
 import { BellRing, CalendarClock, CircleAlert, MonitorSmartphone, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { PushDevice } from '../../shared/types';
-import { api, attempt, go, saveSettings, toast, useApp } from '../lib/store';
-import { Btn, ease, IconBtn, Switch } from './base';
-import { Group, Line } from './Settings';
+import { api, attempt, go, toast, useApp } from '../lib/store';
+import { Btn, ease, IconBtn } from './base';
+import { Group, Line, One } from './Rows';
 
 interface Info { key: string; devices: PushDevice[]; secure: string | null }
 const apple = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -67,9 +67,9 @@ export function NotifyHint() {
   return <div className="sc-hint"><BellRing /><span>{hereNote(d)}</span><Here d={d} /><IconBtn label="Hide" onClick={() => { localStorage.aichatNotifyHint = '0'; setOff(true); }}><X /></IconBtn></div>;
 }
 export function NotifySettings() {
-  const d = useDevice(), on = useApp((s) => s.settings.notifyAnswers), others = (d.info?.devices ?? []).filter((x) => x.endpoint !== d.mine), me = d.info?.devices.find((x) => x.endpoint === d.mine);
-  return <><Group title="This device" note="Every device decides for itself."><div className="set-line"><div><b>{me?.name ?? deviceName()}</b><small>{hereNote(d)}</small></div><Here d={d} />{me && <Btn onClick={() => void d.remove(d.mine!)}>Turn off</Btn>}</div></Group>
-    <Group title="What you hear about"><Line label="Scheduled tasks and reminders" note="Each task decides: always, only when there is news, or never"><Btn onClick={() => go('/schedule')}>Open Scheduled</Btn></Line><Line label="Long answers" note="When an answer took over 20 seconds and AI Chat is not on any screen"><Switch label="Long answers" on={on} onChange={(notifyAnswers) => saveSettings({ notifyAnswers })} /></Line></Group>
+  const d = useDevice(), others = (d.info?.devices ?? []).filter((x) => x.endpoint !== d.mine), me = d.info?.devices.find((x) => x.endpoint === d.mine);
+  return <><Group id="device" title="This device" note="Every device decides for itself."><div className="set-line"><div><b>{me?.name ?? deviceName()}</b><small>{hereNote(d)}</small></div><Here d={d} />{me && <Btn onClick={() => void d.remove(d.mine!)}>Turn off</Btn>}</div></Group>
+    <Group title="What you hear about"><Line id="tasks" label="Scheduled tasks and reminders" note="Each task decides: always, only when there is news, or never"><Btn onClick={() => go('/schedule')}>Open Scheduled</Btn></Line><One k="notifyAnswers" /></Group>
     {others.length > 0 && <Group title="Other devices">{others.map((x) => <div className="service" key={x.id}><span className="mark"><MonitorSmartphone /></span><div><b>{x.name}</b><small>Since {new Date(x.created).toLocaleDateString('en', { day: 'numeric', month: 'long' })}</small></div><IconBtn label="Remove" onClick={() => void d.remove(x.id)}><Trash2 /></IconBtn></div>)}</Group>}
     <p className="set-foot">The text is encrypted for your device. The company behind your browser delivers it, but cannot read it.</p></>;
 }

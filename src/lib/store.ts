@@ -175,7 +175,9 @@ function adopt(old: Settings, now: Settings) {
   if (old.ui !== now.ui) set({ ui: now.ui });
 }
 export function saveSettings(p: Partial<Settings>) {
+  const old = state.settings;
   set((s) => ({ settings: { ...s.settings, ...p } }));
+  adopt(old, state.settings);
   void attempt(() => api('/settings', 'PATCH', p));
 }
 export const saveList = async (key: 'memories' | 'prompts' | 'styles' | 'components', path: string, method: string, body?: unknown) => {

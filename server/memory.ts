@@ -17,7 +17,7 @@ const GROUPS = '"you" (who they are and how they live: name, home, language, fam
 
 export function memoryPrompt(s: Settings, temporary: boolean, projectId: string | null = null): string {
   if (temporary) return '# Memory\nThis is a temporary chat: you see no saved memories and save none. If the user asks you to remember something, say that a normal chat can do it.';
-  if (!s.memory) return '# Memory\nMemory is switched off. If the user asks you to remember something for other chats, say it can be switched on in Settings, Assistant.';
+  if (!s.memory) return '# Memory\nMemory is switched off. If the user asks you to remember something for other chats, say it can be switched on in Settings, About you.';
   const list = memories.seen(projectId), project = projectId ? projects.get(projectId) : undefined;
   return `# Memory
 You have a memory that every chat with this user shares. ${list.length ? `It holds (code, note, date saved):\n${list.map((m) => `- [${handle(m.id)}] ${m.projectId ? '(this project only) ' : ''}${m.text} (${new Date(m.updated ?? m.created).toLocaleDateString('en-CA')})`).join('\n')}\nUse a note only where it makes the answer better, without announcing it. Never recite the list unless asked what you remember.` : 'It is empty so far.'}

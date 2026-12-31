@@ -217,7 +217,7 @@ async function work(fileId: string, list: FileComment[], wish?: string) {
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e), auth = /sign in|log ?in|not logged|unauthori|\b401\b/i.test(raw);
     if (auth) noteAuthFailure(model.split(':')[0]!);
-    fail(stop.signal.aborted ? 'Stopped.' : auth ? 'This model needs you to sign in again. Open Settings, Models and sign-in.' : /limit|quota|\b429\b/i.test(raw) ? 'This plan has reached its limit for now. Pick another model and try again.' : `It did not work: ${raw.slice(0, 200)}`);
+    fail(stop.signal.aborted ? 'Stopped.' : auth ? 'This model needs you to sign in again. Open Settings, Models.' : /limit|quota|\b429\b/i.test(raw) ? 'This plan has reached its limit for now. Pick another model and try again.' : `It did not work: ${raw.slice(0, 200)}`);
   } finally { if (running.get(fileId) === stop) running.delete(fileId); }
 }
 export function repairFiles() { run("UPDATE file_comments SET state = 'failed', reply = 'The app was restarted before this was done.' WHERE state = 'working'"); }

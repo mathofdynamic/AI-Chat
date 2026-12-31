@@ -109,7 +109,7 @@ const mentioned = (text: string, not: string) => threads.list().filter((t) => t.
 
 async function task(s: Schedule, signal: AbortSignal, late?: number) {
   const set = getSettings(), model = findModel(s.model) ? s.model : set.defaultModel;
-  if (!findModel(model)) throw new Error('No model is available. Check Settings, Models and sign-in.');
+  if (!findModel(model)) throw new Error('No model is available. Check Settings, Models.');
   let t = s.into === 'same' && s.threadId ? threads.get(s.threadId) : undefined;
   if (!t) {
     const w = wall(Date.now(), s.zone), day = new Date(Date.UTC(w.y, w.m - 1, w.d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });

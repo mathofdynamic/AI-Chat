@@ -80,7 +80,7 @@ export function Sidebar({ rail }: { rail: boolean }) {
         {buckets(rest).map(([k, l]) => <section key={k}><h6>{k}</h6>{l.map((t) => <Row key={t.id} t={t} active={t.id === open} />)}</section>)}
         {!rest.length && !pinned.length && <p className="hint still">Your conversations will appear here, named for you.</p>}
       </div>}
-      <footer>{rail ? <Tip label="Settings" side="right"><button type="button" className={`nav${path.startsWith('/settings') ? ' on' : ''}`} aria-label="Settings" onClick={() => go('/settings/look')}><Settings /></button></Tip> : <button type="button" className={`nav${path.startsWith('/settings') ? ' on' : ''}`} onClick={() => go('/settings/look')}><Settings /><span dir="auto">{name || 'Settings'}</span><span className="who"><Logo id="claude" size={13} /><Logo id="codex" size={13} /></span></button>}</footer>
+      <footer>{rail ? <Tip label="Settings" side="right"><button type="button" className={`nav${path.startsWith('/settings') ? ' on' : ''}`} aria-label="Settings" onClick={() => go('/settings')}><Settings /></button></Tip> : <button type="button" className={`nav${path.startsWith('/settings') ? ' on' : ''}`} onClick={() => go('/settings')}><Settings /><span dir="auto">{name || 'Settings'}</span><span className="who"><Logo id="claude" size={13} /><Logo id="codex" size={13} /></span></button>}</footer>
     </aside>
   );
 }
