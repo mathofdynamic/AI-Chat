@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS } from '../shared/types';
 // The database opens on import, so its folder is chosen first. The real one is never touched.
 const dir = mkdtempSync(join(tmpdir(), 'aichat-memory-'));
 process.env.AICHAT_DATA = dir;
-const { memories, messages, threads } = await import('../server/db');
+const { memories, messages, projects, threads } = await import('../server/db');
 const { applyMemory, keepMemory, looksSecret, memoryPrompt, undoMemory } = await import('../server/memory');
 const { shortened } = await import('../server/files');
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -33,6 +33,23 @@ describe('memory', () => {
     const [a] = applyMemory('{"add":"Has a dog called Milo"}', null); undoMemory(a!); expect(texts()).toEqual([]);
     memories.add('Drives a Golf'); const [c] = applyMemory(`{"change":"${id()}","to":"Drives a Volvo"}`, null); undoMemory(c!); expect(texts()).toEqual(['Drives a Golf']);
     const [f] = applyMemory(`{"forget":"${id()}"}`, null); undoMemory(f!); expect(texts()).toEqual(['Drives a Golf']); expect(f!.undone).toBe(true);
+  });
+  it('keeps the notes of a project inside that project', () => {
+    const p = projects.create({ name: 'Trip' }), q = projects.create({ name: 'House' }), seen = (x: string | null) => memories.seen(x).map((m) => m.text);
+    const [a, b] = applyMemory('{"add":"Vegetarian","group":"you"}\n{"add":"Budget is 4,000 euros","group":"work","here":true}', null, p.id);
+    expect(a).toMatchObject({ kind: 'you' }); expect(a!.projectId).toBeUndefined(); expect(b).toMatchObject({ kind: 'work', projectId: p.id });
+    expect(seen(p.id)).toHaveLength(2); expect(seen(q.id)).toEqual(['Vegetarian']); expect(seen(null)).toEqual(['Vegetarian']);
+    expect(memoryPrompt(DEFAULT_SETTINGS, false, p.id)).toContain('(this project only) Budget'); expect(memoryPrompt(DEFAULT_SETTINGS, false, p.id)).toContain('"here":true'); for (const x of [q.id, null]) expect(memoryPrompt(DEFAULT_SETTINGS, false, x)).not.toContain('(this project only)'); expect(memoryPrompt(DEFAULT_SETTINGS, false)).not.toContain('"here"');
+    // Another chat can neither change nor forget it, and outside a project "here" means nothing.
+    expect(applyMemory(`{"forget":"${id(1)}"}\n{"change":"${id(1)}","to":"No budget"}`, null, q.id).every((n) => n.did === 'saved')).toBe(true); expect(applyMemory('{"add":"Likes tea","here":true}', null, null)[0]!.projectId).toBeUndefined();
+    const [f] = applyMemory(`{"forget":"${id(1)}"}`, null, p.id); undoMemory(f!); expect(memories.list().find((m) => m.text.startsWith('Budget'))).toMatchObject({ projectId: p.id, kind: 'work' });
+    projects.remove(p.id); expect(memories.list().some((m) => m.text.startsWith('Budget'))).toBe(false); expect(texts()).toContain('Vegetarian');
+  });
+  it('sorts and moves without touching the words, and brings a note back as it was', () => {
+    const p = projects.create({ name: 'Trip' }), n = memories.add('Works as a nurse', 'chat', null, undefined, { created: 1000 }), get = () => memories.list().find((m) => m.id === n)!;
+    expect(get()).toMatchObject({ kind: null, projectId: null }); memories.place(n, { kind: 'work' }); memories.place(n, { projectId: p.id }); expect(get()).toMatchObject({ text: 'Works as a nurse', kind: 'work', projectId: p.id, updated: null });
+    memories.place(n, { projectId: 'gone' }); expect(get().projectId).toBeNull(); const old = get(); memories.remove(n); memories.add(old.text, old.source, old.threadId, old.id, old); expect(get()).toEqual(old);
+    expect(applyMemory(`{"change":"${id()}","to":"Works as a head nurse","group":"nonsense"}`, null)[0]).toMatchObject({ kind: 'work' });
   });
   it('stays out of temporary chats, and writes once when models are compared', () => {
     let n = 0; const t = threads.create({}), say = (compare?: string) => { const m: any = { id: Math.random().toString(36).slice(2), threadId: t.id, parentId: null, role: 'assistant', parts: [{ type: 'text', text: `Noted.\n\n\`\`\`remember\n{"add":"Name is Sara ${++n}"}\n\`\`\`` }], metadata: { compare }, created: Date.now() }; return m; };

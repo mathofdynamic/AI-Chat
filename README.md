@@ -72,6 +72,15 @@ Ask up to three models at once, read the answers side by side, and continue from
 
 <img src="docs/images/write.webp" alt="Parts of a message have a hint of blue, and a card above one of them shows the better wording">
 
+### A memory you can see and change
+
+- **It learns from your chats.** Lasting facts become short notes, and each one shows under the answer that saved it, with an undo. You can also just say "remember that…" or "forget…".
+- **Its own page.** Every note, sorted into groups, with search and the chat it came from. Click one to edit it, move it or remove it.
+- **Projects keep their own notes.** A budget or a date for one project stays there, and other chats do not see the note.
+- **You decide.** Switch off learning, or all of memory. Temporary chats never read or save notes, and passwords and keys are refused.
+
+<img src="docs/images/memory.webp" alt="The memory page, with notes in groups, a search field and two projects with their own notes">
+
 ### Long chats that keep going
 
 - **See how full a chat is.** A small ring in the message box shows it, with what takes up the room.
@@ -136,11 +145,11 @@ Open it from any device on your [Tailscale](https://tailscale.com) network.
 |---|---|
 | **Conversations** | Automatic names, search, pins, archive, temporary chats, export |
 | **Editing** | Edit any message, retry, switch between versions, branch into a new chat |
-| **Projects** | Group chats that share files and instructions |
+| **Projects** | Group chats that share files, instructions and their own memory |
 | **Files** | Paste or drop pictures and files exactly where the cursor is |
 | **Thinking** | Adjustable depth, with the model's reasoning in a block you can open |
 | **Text** | Code highlighting, formulas, diagrams, web search |
-| **Personal** | Memory that fills itself from your chats and shows every note it saves, saved prompts, writing styles, your own instructions |
+| **Personal** | Saved prompts, writing styles, your own instructions |
 | **Look** | Light and dark, any accent colour, fonts, sizes, spacing, backgrounds, motion |
 
 Answers keep going when you close the tab, and are there when you come back.

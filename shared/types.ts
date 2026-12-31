@@ -106,9 +106,12 @@ export interface ChatMessage {
 /** A file in a message: `url` points at an upload on this server. */
 export interface FilePart { type: 'file'; filename: string; mediaType: string; url: string; size: number }
 export interface SearchHit { threadId: string; messageId: string; title: string; snippet: string; updated: number }
-export interface MemoryItem { id: string; text: string; created: number; updated?: number | null; /** Written by the user, or learned in a chat. */ source: 'you' | 'chat'; threadId?: string | null }
+export interface MemoryItem { id: string; text: string; created: number; updated?: number | null; /** Written by the user, or learned in a chat. */ source: 'you' | 'chat'; threadId?: string | null; /** Its group on the memory page. Empty until it is sorted. */ kind?: MemoryKind | null; /** Set when only the chats of one project use it. */ projectId?: string | null }
+/** The groups of the memory page: who someone is, what they work on, and how they like things. */
+export const MEMORY_KINDS = { you: 'About you', work: 'Work and goals', taste: 'Preferences' } as const;
+export type MemoryKind = keyof typeof MEMORY_KINDS;
 /** One thing an answer changed in memory. */
-export interface MemoryNote { did: 'saved' | 'changed' | 'forgot'; id: string; text: string; before?: string; undone?: boolean }
+export interface MemoryNote { did: 'saved' | 'changed' | 'forgot'; id: string; text: string; before?: string; undone?: boolean; kind?: MemoryKind | null; projectId?: string | null }
 export interface SavedPrompt { id: string; title: string; body: string; created: number }
 export interface Style { id: string; name: string; description: string; instructions: string; created?: number }
 export interface CustomComponent { id: string; name: string; description: string; code: string; props: string; enabled: boolean; created: number }

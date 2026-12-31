@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Archive, AudioLines, Blocks, CalendarClock, Files, ChevronRight, FolderInput, Folder, MoreHorizontal, PanelLeft, Pencil, Pin, PinOff, Plus, Search, Settings, Sparkles, SquarePen, Trash2, Download } from 'lucide-react';
+import { Archive, AudioLines, Blocks, CalendarClock, Files, ChevronRight, FolderInput, Folder, MoreHorizontal, NotebookPen, PanelLeft, Pencil, Pin, PinOff, Plus, Search, Settings, Sparkles, SquarePen, Trash2, Download } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type { Project, Thread } from '../../shared/types';
 import { api, attempt, deleteThread, go, patchThread, set, toast, useApp } from '../lib/store';
@@ -65,6 +65,7 @@ export function Sidebar({ rail }: { rail: boolean }) {
     { icon: <Search />, label: 'Search', keys: 'Ctrl K', on: false, go: () => set({ palette: true }) },
     { icon: <Files />, label: 'Files', on: path === '/files' || path.startsWith('/f/'), go: () => go('/files') },
     { icon: <CalendarClock />, label: 'Scheduled', on: path === '/schedule', fresh: notices.some((n) => n.path === '/schedule'), go: () => go('/schedule') },
+    { icon: <NotebookPen />, label: 'Memory', on: path.startsWith('/memory'), go: () => go('/memory') },
     { icon: <Blocks />, label: 'Components', on: path === '/components', go: () => go('/components') },
   ];
   const link = (p: Project) => <div key={p.id}><div className={`row project${path === `/p/${p.id}` ? ' on' : ''}`}><button type="button" className="fold" aria-label={folded.includes(p.id) ? `Close ${p.name}` : `Open ${p.name}`} aria-expanded={folded.includes(p.id)} onClick={() => fold(folded.includes(p.id) ? folded.filter((f) => f !== p.id) : [...folded, p.id])}><ProjectIcon p={p} /><ChevronRight /></button><a href={`/p/${p.id}`} dir="auto" onClick={(e) => { e.preventDefault(); go(`/p/${p.id}`); }}>{p.name}</a><button type="button" className="more" aria-label={`New chat in ${p.name}`} onClick={() => go(`/p/${p.id}`)}><Plus /></button></div>

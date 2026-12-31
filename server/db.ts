@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type {
-  ChatMessage, CustomComponent, MemoryItem, Notice, Project, ProjectFile, SavedPrompt, SearchHit, Settings, Style, Thread,
+  ChatMessage, CustomComponent, MemoryItem, MemoryKind, Notice, Project, ProjectFile, SavedPrompt, SearchHit, Settings, Style, Thread,
 } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import type { Schedule } from '../shared/schedule';
@@ -82,7 +82,7 @@ DELETE FROM search WHERE thread_id NOT IN (SELECT id FROM threads);
 `);
 // Columns that came later.
 const memoryColumns = (db.prepare('PRAGMA table_info(memories)').all() as { name: string }[]).map((c) => c.name);
-for (const [name, kind] of [['source', "TEXT NOT NULL DEFAULT 'you'"], ['thread_id', 'TEXT'], ['updated', 'INTEGER']] as const) if (!memoryColumns.includes(name)) db.exec(`ALTER TABLE memories ADD COLUMN ${name} ${kind}`);
+for (const [name, kind] of [['source', "TEXT NOT NULL DEFAULT 'you'"], ['thread_id', 'TEXT'], ['updated', 'INTEGER'], ['kind', 'TEXT'], ['project_id', 'TEXT REFERENCES projects(id) ON DELETE CASCADE']] as const) if (!memoryColumns.includes(name)) db.exec(`ALTER TABLE memories ADD COLUMN ${name} ${kind}`);
 
 type Row = Record<string, any>;
 export const all = (sql: string, ...p: SQLInputValue[]) => db.prepare(sql).all(...p) as Row[];
@@ -247,8 +247,14 @@ export const uploads = {
 
 /* ---------- small collections ---------- */
 export const memories = {
-  list: () => all('SELECT id, text, created, updated, source, thread_id AS threadId FROM memories ORDER BY created, rowid') as unknown as MemoryItem[],
-  add(text: string, source: 'you' | 'chat' = 'you', threadId: string | null = null, id = newId()) { run('INSERT INTO memories(id, text, created, source, thread_id) VALUES(?,?,?,?,?)', id, text.trim(), Date.now(), source, threadId); return id; },
+  list: () => all('SELECT id, text, created, updated, source, thread_id AS threadId, kind, project_id AS projectId FROM memories ORDER BY created, rowid') as unknown as MemoryItem[],
+  /** What a chat may see: the general notes, and those of its own project. */
+  seen(projectId: string | null) { return this.list().filter((m) => !m.projectId || m.projectId === projectId); },
+  add(text: string, source: 'you' | 'chat' = 'you', threadId: string | null = null, id = newId(), o: { kind?: MemoryKind | null; projectId?: string | null; created?: number; updated?: number | null } = {}) {
+    run('INSERT OR IGNORE INTO memories(id, text, created, source, thread_id, kind, project_id, updated) VALUES(?,?,?,?,?,?,?,?)', id, text.trim(), o.created ?? Date.now(), source, threadId, o.kind ?? null, o.projectId && projects.get(o.projectId) ? o.projectId : null, o.updated ?? null); return id;
+  },
+  /** Moves a note to another group or project. The words and the date stay. */
+  place(id: string, o: { kind?: MemoryKind | null; projectId?: string | null }) { if (o.kind !== undefined) run('UPDATE memories SET kind=? WHERE id=?', o.kind, id); if (o.projectId !== undefined) run('UPDATE memories SET project_id=? WHERE id=?', o.projectId && projects.get(o.projectId) ? o.projectId : null, id); },
   update(id: string, text: string, source?: 'you' | 'chat', threadId?: string | null) { run('UPDATE memories SET text=?, updated=? WHERE id=?', text.trim(), Date.now(), id); if (source) run('UPDATE memories SET source=?, thread_id=? WHERE id=?', source, threadId ?? null, id); return this.list(); },
   remove(id: string) { run('DELETE FROM memories WHERE id=?', id); return this.list(); },
   clear() { run('DELETE FROM memories'); return this.list(); },

@@ -17,7 +17,7 @@ import { allRunning, compactNow, emit, guessNow, follow, onEvent, repairInterrup
 import { carryOut, checkedFile, comments, files, repairFiles, stopFile } from './files';
 import { emptyFile, type Anchor, type FileKind } from '../shared/files';
 import { validZone } from '../shared/schedule';
-import { undoMemory } from './memory';
+import { kindOf, looksSecret, sortMemory, undoMemory } from './memory';
 import { decide, stopActions, stopThread, undoAction } from './control';
 import { fetchPack, onVoiceEvent, packs, removePack, secureAddress, stopPack, voiceFile } from './voice';
 import { closeAll, connectAll, finishSignIn, gateway, listServers, onTools, readConfig, removeServer, retryServer, saveServer, setRule, signOut, startSignIn, switchServer } from './mcp';
@@ -287,7 +287,7 @@ api.delete('/comments/:id', (c) => c.json(comments.remove(c.req.param('id')) ?? 
 /* projects */
 api.post('/projects', async (c) => c.json(projects.create(await body(c))));
 api.patch('/projects/:id', async (c) => c.json(projects.update(c.req.param('id'), await body(c))));
-api.delete('/projects/:id', (c) => { projects.remove(c.req.param('id')); return c.json({ ok: true }); });
+api.delete('/projects/:id', (c) => { projects.remove(c.req.param('id')); memoryNews(); return c.json({ ok: true }); });
 api.get('/projects/:id/previews', (c) => c.json(Object.fromEntries(threads.list().filter((t) => t.projectId === c.req.param('id') && t.leaf).map((t) => [t.id, (messages.get(t.leaf!)?.parts ?? []).filter((p) => p.type === 'text').map((p) => p.text).join(' ').slice(0, 4000)]))));
 api.get('/projects/:id/files', (c) => c.json(projects.files(c.req.param('id'))));
 api.post('/projects/:id/files', async (c) => {
@@ -299,8 +299,14 @@ api.delete('/projects/:id/files/:file', (c) => { projects.removeFile(c.req.param
 
 /* small collections */
 const memoryNews = () => { const list = memories.list(); emit({ type: 'memories', memories: list }); return list; };
-api.post('/memories', async (c) => { const text = String((await body(c)).text ?? '').trim().slice(0, 1000); if (!text) return c.json({ error: 'Write what to remember.' }, 400); memories.add(text); return c.json(memoryNews()); });
-api.patch('/memories/:id', async (c) => { memories.update(c.req.param('id'), String((await body(c)).text ?? '').slice(0, 1000)); return c.json(memoryNews()); });
+const UNSAFE = 'This looks like a password, key or card number. Notes go to the model with every message, so this is not a safe place for it.';
+const placeOf = (b: any) => ({ ...(b.kind !== undefined && { kind: kindOf(b.kind) ?? null }), ...(b.projectId !== undefined && { projectId: typeof b.projectId === 'string' ? b.projectId : null }) });
+api.post('/memories', async (c) => { const b = await body(c), text = String(b.text ?? '').trim().slice(0, 1000); if (!text) return c.json({ error: 'Write what to remember.' }, 400); if (looksSecret(text)) return c.json({ error: UNSAFE }, 400); memories.add(text, 'you', null, undefined, placeOf(b)); return c.json(memoryNews()); });
+/** Brings back notes exactly as they were. */
+api.post('/memories/restore', async (c) => { const list = (await body(c)).items; for (const m of Array.isArray(list) ? list.slice(0, 1000) : []) if (typeof m?.id === 'string' && typeof m.text === 'string' && m.text.trim()) memories.add(m.text.slice(0, 1000), m.source === 'chat' ? 'chat' : 'you', typeof m.threadId === 'string' ? m.threadId : null, m.id, { ...placeOf(m), ...(Number.isFinite(m.created) && { created: m.created }), ...(Number.isFinite(m.updated) && { updated: m.updated }) }); return c.json(memoryNews()); });
+api.post('/memories/forget', async (c) => { const ids = (await body(c)).ids; for (const id of Array.isArray(ids) ? ids : []) memories.remove(String(id)); return c.json(memoryNews()); });
+api.post('/memories/sort', async (c) => { await sortMemory().catch((e) => console.error('[memory]', String(e).slice(0, 200))); return c.json(memoryNews()); });
+api.patch('/memories/:id', async (c) => { const b = await body(c), id = c.req.param('id'), text = b.text === undefined ? undefined : String(b.text).trim().slice(0, 1000); if (text === '') return c.json({ error: 'Write what to remember.' }, 400); if (text && looksSecret(text)) return c.json({ error: UNSAFE }, 400); if (text) memories.update(id, text); memories.place(id, placeOf(b)); return c.json(memoryNews()); });
 api.delete('/memories/:id', (c) => { memories.remove(c.req.param('id')); return c.json(memoryNews()); });
 api.delete('/memories', (c) => { memories.clear(); return c.json(memoryNews()); });
 api.post('/messages/:id/memory/:n/undo', (c) => {

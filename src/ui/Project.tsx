@@ -7,6 +7,7 @@ import { api, attempt, get, go, set, toast, useApp } from '../lib/store';
 import { Btn, Confirm, ease, IconBtn } from './base';
 import { readText } from '../lib/uploads';
 import { Composer, kb } from './Composer';
+import { ProjectMemory } from './Memory';
 import { Row } from './Sidebar';
 
 export const ICONS = { folder: Folder, briefcase: Briefcase, code: Code, book: Book, school: GraduationCap, idea: Lightbulb, design: Palette, travel: Plane, health: Heart, science: Beaker, marketing: Megaphone, world: Globe } as const;
@@ -32,6 +33,7 @@ export function NewProject() {
 }
 
 export function ProjectView({ id }: { id: string }) {
+  const notes = useApp((s) => s.memories.filter((m) => m.projectId === id).length);
   const p = useApp((s) => s.projects.find((x) => x.id === id)), all = useApp((s) => s.threads);
   const [files, setFiles] = useState<ProjectFile[]>([]), [previews, setPreviews] = useState<Record<string, string>>({}), [draft, setDraft] = useState<Project>(), pick = useRef<HTMLInputElement>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => { setDraft(p); void attempt(() => api(`/projects/${id}/files`)).then((f) => f && setFiles(f)); void api(`/projects/${id}/previews`).then((r: Record<string, string>) => setPreviews(Object.fromEntries(Object.entries(r).map(([k, t]) => [k, readable(t).replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').slice(0, 150)])))).catch(() => {}); }, [id, !!p]);
@@ -54,8 +56,9 @@ export function ProjectView({ id }: { id: string }) {
         <section><h3>Instructions</h3><textarea dir="auto" rows={6} aria-label="Project instructions" value={draft.instructions} onChange={(e) => edit({ instructions: e.target.value })} placeholder="How should answers in this project behave? Tone, limits, facts to respect." /></section>
         <section onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void upload(e.dataTransfer.files); }}><h3>Files<Btn kind="quiet" onClick={() => pick.current?.click()}><Upload />Add</Btn></h3><input ref={pick} type="file" hidden multiple onChange={(e) => { void upload([...e.target.files!]); e.target.value = ''; }} />
           {files.length ? <ul className="file-list">{files.map((f) => <li key={f.id}><FileText /><span dir="auto">{f.name}<small>{kb(f.size)}</small></span><IconBtn label="Remove" onClick={() => void attempt(() => api(`/projects/${id}/files/${f.id}`, 'DELETE')).then((l) => l && setFiles(l))}><Trash2 /></IconBtn></li>)}</ul> : <button type="button" className="drop" onClick={() => pick.current?.click()}><Upload /><span>Drop text files here<small>Notes, documents, code or data that every chat may use</small></span></button>}</section>
+        <ProjectMemory id={id} />
         <section><h3>Look</h3><Look p={draft} onChange={edit} /></section>
-        <Confirm label="Delete project" sure="Delete? Chats are kept" icon={<Trash2 />} onYes={() => void attempt(() => api(`/projects/${id}`, 'DELETE')).then(async (ok) => { if (ok) { await refresh(); go('/'); toast('Project deleted. Its chats are in your main list.'); } })} />
+        <Confirm label="Delete project" sure={notes ? `Delete it and its ${notes === 1 ? 'note' : `${notes} notes`}?` : 'Delete? Chats are kept'} icon={<Trash2 />} onYes={() => void attempt(() => api(`/projects/${id}`, 'DELETE')).then(async (ok) => { if (ok) { await refresh(); go('/'); toast('Project deleted. Its chats are in your main list.'); } })} />
       </aside>
     </motion.div>
   );

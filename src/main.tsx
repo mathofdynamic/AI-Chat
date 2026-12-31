@@ -30,6 +30,7 @@ import { WorkPanel, WorkView } from './files/Work';
 import { LiveStage } from './live/Live';
 import { Notices } from './ui/Notify';
 import { SchedulePage } from './ui/Schedule';
+import { MemoryPage } from './ui/Memory';
 
 function useLook() {
   const s = useApp((x) => x.settings), ready = useApp((x) => x.ready), sysDark = useMedia('(prefers-color-scheme: dark)');
@@ -69,7 +70,7 @@ function App() {
   const rail = !sidebar || !!canvas || !!work || area === 'settings' || area === 'f';
   useEffect(() => { document.title = thread?.title ? `${thread.title} · AI Chat` : 'AI Chat'; }, [thread?.title]);
   if (!ready) return <div className="boot"><Thinker mood="thinking" size={38} look="grid" />{offline && <p>Waiting for AI Chat to start on your computer</p>}</div>;
-  const view = area === 'c' && id ? <ThreadView key={id} id={id} /> : area === 'p' && id === 'new' ? <NewProject /> : area === 'p' && id ? <ProjectView id={id} /> : area === 'files' ? <FilesPage /> : area === 'f' && id ? <WorkView key={id} id={id} page /> : area === 'schedule' ? <SchedulePage /> : area === 'components' ? <Gallery /> : area === 'settings' ? <SettingsView tab={id ?? 'look'} /> : <Home />;
+  const view = area === 'c' && id ? <ThreadView key={id} id={id} /> : area === 'p' && id === 'new' ? <NewProject /> : area === 'p' && id ? <ProjectView id={id} /> : area === 'files' ? <FilesPage /> : area === 'f' && id ? <WorkView key={id} id={id} page /> : area === 'schedule' ? <SchedulePage /> : area === 'memory' ? <MemoryPage at={id} /> : area === 'components' ? <Gallery /> : area === 'settings' ? <SettingsView tab={id ?? 'look'} /> : <Home />;
   return (
     <MotionConfig reducedMotion={motionPref === 'reduced' ? 'always' : 'user'}>
       <div className={`app${phone ? ' phone' : ''}`}>

@@ -100,7 +100,7 @@ Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', mo
   const project = o.projectId ? projects.get(o.projectId) : undefined;
   if (project) out.push(`# Project: ${project.name}\n${[project.description, project.instructions].filter(Boolean).join('\n\n') || 'This conversation belongs to this project.'}`);
 
-  out.push(memoryPrompt(s, o.temporary));
+  out.push(memoryPrompt(s, o.temporary, o.projectId));
   if (o.control) out.push(o.control);
   out.push(...(o.extra ?? []).filter(Boolean));
 
