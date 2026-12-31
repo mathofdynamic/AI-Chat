@@ -64,6 +64,22 @@ Ask up to three models at once, read the answers side by side, and continue from
 
 <img src="docs/images/compare.webp" alt="Three models answering the same question next to each other">
 
+### Help while you write
+
+- **Smart prompt.** When you pause, a soft light passes over each new sentence, and the parts that could be clearer take on a hint of your colour. A sentence is read once, and again only when you change it. Rest the mouse on one to see the better wording and why, click it, and the words change in front of you. <kbd>Ctrl</kbd> <kbd>Z</kbd> brings yours back, and a good message is left alone.
+- **It finishes your sentences.** The rest appears in grey, <kbd>Tab</kbd> takes it. In English, Persian, and Persian in Latin letters.
+- **It knows what you want to say next.** After each answer, the message you will most likely send stands faintly in the message box, in your own language and tone. Take it with <kbd>Tab</kbd>, or just write something else.
+
+<img src="docs/images/write.webp" alt="Parts of a message have a hint of blue, and a card above one of them shows the better wording">
+
+### Long chats that keep going
+
+- **See how full a chat is.** A small ring in the message box shows it, with what takes up the room.
+- **The older part becomes a summary.** By itself before a chat gets too long, or whenever you type `/compact`, also with a wish: `/compact keep the prices`. The newest messages stay word for word.
+- **Nothing is lost.** You still see every message. The summary stands in the chat for you to read, and one click brings the full messages back.
+
+<img src="docs/images/long.webp" alt="The summary of the older part inside a travel chat, and a suggested next message in the message box">
+
 ### Talk to it, face to face
 
 Press the wave button and start talking. An animated avatar steps up behind the message box, listens, and answers aloud, in Persian or English.
@@ -160,7 +176,7 @@ Use counts towards the limits of your own plan, and each provider's terms apply.
 
 ## Privacy and safety
 
-- **Your data stays with you.** Chats, files and settings are stored on your computer. A message leaves it only to reach the model you picked.
+- **Your data stays with you.** Chats, files and settings are stored on your computer. A message leaves it only to reach the model you picked. While smart prompt or sentence completion is on, a small model of the same company also reads what you type before you send it. Text that looks like a password or key is left out, and both can be switched off in **Settings → Assistant**.
 - **Not open to the internet.** The app answers only the computer it runs on and devices on your Tailscale network. There is no login, so anyone on that network can use it.
 - **You approve what it changes.** The assistant can prepare changes in the app, but only you can carry them out. It never handles passwords or keys. A chat you did not mention is only read or asked after your approval.
 - **Tools keep their distance.** Keys and sign-ins for connected services stay on your computer and are never shown again or given to a model. A program you add runs with the rights of your account, so only the owner of the computer can add one, and Tailscale confirms who that is. Whether a tool "only reads" is what its maker says, so connect services you trust.
@@ -191,7 +207,7 @@ You decide how far it goes: text only, interactive when it helps, or always inte
 |---|---|
 | `npm run build` | Builds the interface. Run it after changing anything in `src/` |
 | `npm start` | Starts the app |
-| `npm test` | Checks every component example, the parsers, the styles, and the rules for memory, Live, schedules, tools and approvals |
+| `npm test` | Checks every component example, the parsers, the styles, and the rules for memory, writing help, long chats, Live, schedules, tools and approvals |
 | `npm run typecheck` | Checks the types |
 
 | Variable | Default | Meaning |

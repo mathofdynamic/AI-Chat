@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { Readable } from 'node:stream';
@@ -13,7 +13,7 @@ import type { SendRequest, Thread } from '../shared/types';
 import {
   components, run, getEndpoints, getSettings, memories, messages, newId, notices, projects, prompts, saveEndpoints, saveSettings, saveZone, schedules, search, styles, threads, uploads, usage,
 } from './db';
-import { allRunning, emit, follow, onEvent, repairInterrupted, RequestError, retitle, running, send, stop } from './generate';
+import { allRunning, compactNow, emit, guessNow, follow, onEvent, repairInterrupted, RequestError, retitle, roomNow, running, send, stop } from './generate';
 import { carryOut, checkedFile, comments, files, repairFiles, stopFile } from './files';
 import { emptyFile, type Anchor, type FileKind } from '../shared/files';
 import { validZone } from '../shared/schedule';
@@ -24,6 +24,8 @@ import { closeAll, connectAll, finishSignIn, gateway, listServers, onTools, read
 import { isOwner } from './owner';
 import { addDevice, listDevices, publicKey, push, removeDevice, tellNotices, windowOpen, windowSeen } from './push';
 import { removeSchedule, saveSchedule, start, startClock, stopClock, stopSchedule } from './schedule';
+import { closeDraft, finish, readyDraft, sharpen } from './draft';
+import { stopCompact, undoCompact } from './room';
 import { listKeys, makeKey, removeKey, shared } from './share';
 import { cancelCodexLogin, closeProviders, connections, forgetConnections, listModels, loginState, startCodexLogin } from './providers';
 
@@ -65,10 +67,12 @@ app.onError((e, c) => {
 });
 
 const api = new Hono();
+/** The main script of the interface on disk. Its name changes with every version. */
+const build = () => { try { return readFileSync(join(DIST, 'index.html'), 'utf8').match(/assets\/index-[\w-]+\.js/)?.[0]; } catch { return undefined; } };
 api.get('/boot', async (c) => c.json({
   settings: getSettings(), models: listModels(), projects: projects.list(), threads: threads.list(), running: allRunning(),
   memories: memories.list(), prompts: prompts.list(), styles: styles.list(), components: components.list(),
-  schedules: schedules.list(), servers: listServers(), notices: notices.list(),
+  schedules: schedules.list(), servers: listServers(), notices: notices.list(), build: build(),
 }));
 api.get('/models', (c) => c.json(listModels()));
 
@@ -194,6 +198,16 @@ api.delete('/threads/:id', (c) => {
   emit({ type: 'thread-removed', id });
   return c.json({ ok: true });
 });
+/* how full a chat is, and making room */
+api.get('/threads/:id/room', (c) => { const r = roomNow(c.req.param('id'), c.req.query('model')); return r ? c.json(r) : c.json({ error: 'This conversation no longer exists.' }, 404); });
+api.post('/threads/:id/compact', async (c) => { const b = await body(c); return c.json(await compactNow(c.req.param('id'), b.model && String(b.model), String(b.keep ?? '').trim().slice(0, 500))); });
+api.post('/threads/:id/compact/stop', (c) => { stopCompact(c.req.param('id')); return c.json({ ok: true }); });
+/* help while writing */
+api.post('/draft/ideas', async (c) => c.json({ ideas: await sharpen(await body(c), c.req.raw.signal) }));
+api.post('/draft/ready', async (c) => { readyDraft((await body(c)).model); return c.json({ ok: true }); });
+api.post('/draft/rest', async (c) => c.json({ rest: await finish(await body(c), c.req.raw.signal) }));
+api.post('/messages/:id/next', (c) => c.json({ ok: guessNow(c.req.param('id')) }));
+api.delete('/messages/:id/compact', (c) => { const m = undoCompact(c.req.param('id')); return m ? c.json(m) : c.json({ error: 'This summary is already gone.' }, 404); });
 api.delete('/threads', (c) => { stop(allRunning().map((r) => r.id)); threads.removeAll(); return c.json({ ok: true }); });
 /** Copies the conversation up to one message into a new thread. */
 api.post('/threads/:id/fork', async (c) => {
@@ -339,6 +353,8 @@ const root = relative(process.cwd(), DIST) || '.';
 app.use('/assets/*', async (c, next) => { await next(); if (c.res.ok) c.header('Cache-Control', 'public, max-age=31536000, immutable'); });
 app.use('/sandbox/*', async (c, next) => { await next(); c.header('Cache-Control', c.req.query('v') ? 'public, max-age=31536000, immutable' : 'no-cache'); });
 app.use('/sw.js', async (c, next) => { await next(); c.header('Cache-Control', 'no-cache'); });
+// The page itself is asked for every time, or a browser goes on showing an older version of the app.
+app.use('*', async (c, next) => { await next(); if (/text\/html/.test(c.res.headers.get('content-type') ?? '') && !c.res.headers.get('cache-control')) c.header('Cache-Control', 'no-cache'); });
 app.use('*', serveStatic({ root }));
 app.get('*', serveStatic({ path: join(root, 'index.html') }));
 
@@ -356,6 +372,6 @@ server.on('error', (e: NodeJS.ErrnoException) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. Start with another one: PORT=4860 npm start` : e.message);
   process.exit(1);
 });
-const bye = () => { stopClock(); void Promise.all([closeProviders(), closeAll()]).finally(() => { server.close(); process.exit(0); }); };
+const bye = () => { stopClock(); closeDraft(); void Promise.all([closeProviders(), closeAll()]).finally(() => { server.close(); process.exit(0); }); };
 process.on('SIGINT', bye);
 process.on('SIGTERM', bye);

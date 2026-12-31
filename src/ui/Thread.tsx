@@ -3,14 +3,16 @@ import { ArrowDown, EyeOff, Quote } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage } from '../../shared/types';
 import { rtlText } from '../genui/kit';
-import { go, loadThread, pathOf, patchThread, siblings, useApp } from '../lib/store';
+import { api, go, loadThread, pathOf, patchThread, siblings, useApp } from '../lib/store';
 import { Btn, ease, IconBtn } from './base';
 import { Composer } from './Composer';
 import { Answer, UserMessage } from './Message';
+import { Notes } from './Room';
+import { summaryAt } from '../../shared/room';
 
 const NONE: ChatMessage[] = [];
 export function ThreadView({ id }: { id: string }) {
-  const list = useApp((s) => s.messages[id]) ?? NONE, thread = useApp((s) => s.threads.find((t) => t.id === id)), live = useApp((s) => s.live), width = useApp((s) => s.settings.width);
+  const list = useApp((s) => s.messages[id]) ?? NONE, thread = useApp((s) => s.threads.find((t) => t.id === id)), live = useApp((s) => s.live), width = useApp((s) => s.settings.width), predict = useApp((s) => s.settings.predict);
   const [missing, setMissing] = useState(false), [quote, setQuote] = useState<string | null>(null), [far, setFar] = useState(false), [sel, setSel] = useState<{ x: number; y: number; text: string } | null>(null);
   const box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), stick = useRef(true), lastTop = useRef(0), shown = useRef('');
   useEffect(() => { setMissing(false); setQuote(null); void loadThread(id).then((ok) => setMissing(!ok)); }, [id]);
@@ -19,6 +21,12 @@ export function ThreadView({ id }: { id: string }) {
   const rtl = useMemo(() => { const u = [...path].reverse().find((m) => m.role === 'user'); return !!u && rtlText(u.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ')); }, [path]);
   const running = useMemo(() => Object.entries(live).filter(([, t]) => t === id).map(([m]) => m), [live, id]);
   const last = path[path.length - 1], group = last?.role === 'assistant' && last.metadata.compare ? siblings(list, last).filter((m) => m.metadata.compare === last.metadata.compare) : [];
+
+  const cut = useMemo(() => summaryAt(path), [path]), done = last?.role === 'assistant' && !running.length && last.metadata.status === 'done' && predict ? last.metadata.next : undefined;
+
+  // Chats from before there were guesses get theirs when they are opened.
+  const talk = useApp((s) => !!s.talk), asked = useRef('');
+  useEffect(() => { if (!predict || talk || !last || last.role !== 'assistant' || running.length || last.metadata.status !== 'done' || last.metadata.next || last.metadata.guessed || asked.current === last.id) return; const t = setTimeout(() => { asked.current = last.id; void api(`/messages/${last.id}/next`, 'POST').catch(() => {}); }, 350); return () => clearTimeout(t); }, [last, running.length, predict, talk]);
 
   // Follow the answer down, unless the reader scrolled away.
   useEffect(() => {
@@ -55,17 +63,18 @@ export function ThreadView({ id }: { id: string }) {
         <div ref={inner} className="column">
           {thread?.temporary && <p className="temp-note"><EyeOff />Temporary chat. It is deleted when AI Chat restarts, and it does not use your memories. <button type="button" onClick={() => void patchThread(id, { temporary: false })}>Keep it</button></p>}
           {!list.length && <div className="loading"><i /><i /><i /></div>}
-          {path.map((m, i) => {
+          {path.flatMap((m, i) => {
             const all = siblings(list, m);
             if (m.role === 'user') return <UserMessage key={m.id} m={m} versions={all} busy={running.length > 0} />;
             if (m === last && group.length > 1) return <div key="compare" className="compare" style={{ '--n': group.length } as any}>{group.map((g) => <Answer key={g.id} m={g} versions={[]} live={!!live[g.id]} last={false} column picked={g.id === m.id} onPick={() => { if (g.id !== m.id && !getSelection()?.toString()) void patchThread(id, { leaf: g.id }); }} />)}</div>;
-            return <Answer key={m.id} m={m} versions={all} live={!!live[m.id]} last={i === path.length - 1} />;
+            const noted = i === cut, end = i === path.length - 1;
+            return [<Answer key={m.id} m={m} versions={all} live={!!live[m.id]} last={end} noted={noted && end} />, ...(noted && !end ? [<Notes key="notes" m={m} busy={running.length > 0} />] : [])];
           })}
         </div>
       </div>
       <div className="dock">
         <AnimatePresence>{far && <motion.div className="to-end" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: 0.25, ease }}><IconBtn label="Go to the end" onClick={() => { stick.current = true; box.current?.scrollTo({ top: 1e9, behavior: 'smooth' }); }}><ArrowDown /></IconBtn></motion.div>}</AnimatePresence>
-        <Composer threadId={id} parentId={last?.id ?? null} running={running} quote={quote} clearQuote={() => setQuote(null)} autoFocus rtl={rtl} />
+        <Composer threadId={id} parentId={last?.id ?? null} running={running} quote={quote} clearQuote={() => setQuote(null)} autoFocus rtl={rtl} ghost={done} stamp={last?.role === 'assistant' ? `${last.id} ${last.metadata.finishedAt ?? ''} ${cut < 0 ? '' : path[cut]!.metadata.compact!.at}` : ''} />
       </div>
       <AnimatePresence>{sel && <motion.button type="button" className="ask-sel glass" style={{ left: sel.x, top: sel.y }} initial={{ opacity: 0, y: 6, x: '-50%' }} animate={{ opacity: 1, y: 0, x: '-50%' }} exit={{ opacity: 0, x: '-50%' }} transition={{ duration: 0.2 }} onPointerDown={(e) => { e.preventDefault(); setQuote(sel.text); setSel(null); getSelection()?.removeAllRanges(); }}><Quote />Ask about this</motion.button>}</AnimatePresence>
     </div>

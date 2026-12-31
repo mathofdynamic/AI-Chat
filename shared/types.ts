@@ -2,6 +2,7 @@
 import type { ActionNote } from './control';
 import type { FileComment, FileKind, FileMeta } from './files';
 import type { Schedule } from './schedule';
+import type { Shortened } from './room';
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ProviderId = 'claude' | 'codex' | (string & {});
@@ -17,6 +18,8 @@ export interface ModelInfo {
   defaultEffort?: Effort;
   search: boolean;
   images: boolean;
+  /** How many tokens it can hold, when known. */
+  window?: number;
 }
 
 export interface Connection {
@@ -53,8 +56,18 @@ export interface MessageMeta {
   output?: number;
   status?: 'streaming' | 'done' | 'stopped' | 'error';
   error?: string;
-  errorKind?: 'auth' | 'limit' | 'other';
+  errorKind?: 'auth' | 'limit' | 'full' | 'other';
   followups?: string[];
+  /** The message the user will most likely send next. */
+  next?: string;
+  /** The next message was guessed already, even if nothing fitted. */
+  guessed?: boolean;
+  /** Tokens the model read for this answer. Only known when it used no tools. */
+  size?: number;
+  /** A summary that stands for everything up to and including this message. */
+  compact?: Shortened;
+  /** The older part had to be summarised before this answer: still going on, or finished. */
+  room?: 'now' | 'done';
   /** Assistant messages that came from the same "compare" send share a group. */
   compare?: string;
   /** Saved interactive state for each UI block, by block index. */
@@ -142,6 +155,15 @@ export interface Settings {
   reasoning: 'auto' | 'open' | 'closed';
   showMeta: boolean;
   followups: boolean;
+  /** The most likely next message, faint in the message box. Tab takes it. */
+  predict: boolean;
+  /** Parts of a draft that could be clearer glow, and a click replaces them. */
+  smart: boolean;
+  /** The end of the sentence appears while writing. Tab takes it. */
+  complete: boolean;
+  /** Whether the older part of a long chat is summarised by itself, and from what size on. */
+  compact: boolean;
+  compactAt: 'early' | 'normal' | 'late';
   autoTitle: boolean;
   defaultModel: string;
   effort: Effort;
@@ -187,7 +209,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system', accent: '#2563ff', font: 'geist', textSize: 16, width: 'normal', density: 'comfortable', bubbles: 'soft',
-  background: 'threads', starters: true, motion: 'full', thinker: 'grid', sendKey: 'enter', direction: 'auto', reasoning: 'auto', showMeta: true, followups: true,
+  background: 'threads', starters: true, motion: 'full', thinker: 'grid', sendKey: 'enter', direction: 'auto', reasoning: 'auto', showMeta: true, followups: true, predict: true, smart: true, complete: true, compact: true, compactAt: 'normal',
   autoTitle: true, defaultModel: 'claude:claude-opus-5-6', effort: 'medium', search: false, style: 'normal', ui: 'auto', files: 'auto', customReact: true,
   disabledComponents: [], name: '', about: '', instructions: '', memory: true, memoryAuto: true, hiddenModels: [], favourites: [],
   control: 'ask', talk: true, talkLimit: 12, dictateLang: 'fa', liveLang: 'fa', liveModel: '', voiceFa: 'mana', voiceEn: 'tilly', voiceSpeed: 1, livePause: 'normal', liveInterrupt: true,
@@ -224,6 +246,8 @@ export interface PushDevice { id: string; name: string; created: number; endpoin
 export type AppEvent =
   | { type: 'thread'; thread: Thread }
   | { type: 'thread-removed'; id: string }
+  /** The older part of a chat is being summarised, or no longer. */
+  | { type: 'compacting'; threadId: string; on: boolean }
   | { type: 'message'; message: ChatMessage }
   | { type: 'memories'; memories: MemoryItem[] }
   /** Something the assistant changed after approval: the parts of the app's state that are new. */

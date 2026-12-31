@@ -2,7 +2,7 @@ import { code as codePlugin } from '@streamdown/code';
 import { math } from '@streamdown/math';
 import { mermaid } from '@streamdown/mermaid';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, AtSign, AudioLines, Cable, CalendarClock, BookmarkCheck, BookmarkPlus, Check, Undo2, ChevronLeft, ChevronRight, Copy, CornerDownRight, FileText, GitFork, Globe, MoreHorizontal, Pencil, RotateCcw, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { AlertTriangle, AtSign, AudioLines, Cable, CalendarClock, BookmarkCheck, BookmarkPlus, Check, Undo2, ChevronLeft, ChevronRight, Copy, CornerDownRight, FileText, FoldVertical, GitFork, Globe, MoreHorizontal, Pencil, RotateCcw, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Streamdown } from 'streamdown';
@@ -10,7 +10,7 @@ import type { ChatMessage, MemoryItem } from '../../shared/types';
 import { copyText, isRtl, rtlText } from '../genui/kit';
 import { Custom, Live, Saved } from '../genui/Live';
 import { readable, segments, unfeel } from '../lib/segments';
-import { api, attempt, deleteMessage, fork, get, go, saveList, saveUi, send, set, showVersion, toast, useApp } from '../lib/store';
+import { api, attempt, compactChat, deleteMessage, fork, get, go, saveList, saveUi, send, set, showVersion, toast, useApp } from '../lib/store';
 import { Btn, ease, IconBtn, Item, Logo, Pop } from './base';
 import { settled } from '../lib/uploads';
 import { EFFORTS } from './Composer';
@@ -19,6 +19,7 @@ import { AppCard } from './AppCard';
 import { Mouth } from '../live/engine';
 import { cut } from '../live/script';
 import { Guard } from './Guard';
+import { Notes } from './Room';
 import { Thinker, type Mood } from './Thinker';
 import { EditCard, FileCard, SuggestCard } from '../files/Cards';
 import { createFile } from '../files/state';
@@ -63,7 +64,7 @@ function Work({ m, live, writing, fa }: { m: ChatMessage; live: boolean; writing
   return (
     <div className={`work${active ? ' active' : ''}`}>
       <button type="button" className="work-head" aria-expanded={open} disabled={!steps.length} onClick={() => setUser(!open)}>
-        {active ? <><Thinker mood={mood} size={20} /><span className="shimmer" dir="auto">{tool ? (fa ? (tool.tool ? `${tool.verb} ${tool.what}` : `در حال جست‌وجو: ${tool.what}`) : `${tool.verb} ${tool.what}`) : fa ? 'در حال فکر کردن' : 'Thinking'}</span><Seconds from={m.metadata.startedAt ?? m.created} /></> : <span>{fa ? `${Math.max(1, Math.round(took / 1000))} ثانیه فکر کرد${searches ? ` و ${searches} بار ${used ? 'از ابزارها کمک گرفت' : 'جست‌وجو کرد'}` : ''}` : searches ? `Worked for ${secs(took)}, ${searches} ${used ? (searches === 1 ? 'step' : 'steps') : searches === 1 ? 'lookup' : 'lookups'}` : `Thought for ${secs(took)}`}</span>}
+        {active ? <><Thinker mood={mood} size={20} /><span className="shimmer" dir="auto">{m.metadata.room === 'now' ? (fa ? 'در حال خلاصه کردن بخش‌های قدیمی گفت‌وگو' : 'Summarising the older part of this chat first') : tool ? (fa ? (tool.tool ? `${tool.verb} ${tool.what}` : `در حال جست‌وجو: ${tool.what}`) : `${tool.verb} ${tool.what}`) : fa ? 'در حال فکر کردن' : 'Thinking'}</span><Seconds from={m.metadata.startedAt ?? m.created} /></> : <span>{fa ? `${Math.max(1, Math.round(took / 1000))} ثانیه فکر کرد${searches ? ` و ${searches} بار ${used ? 'از ابزارها کمک گرفت' : 'جست‌وجو کرد'}` : ''}` : searches ? `Worked for ${secs(took)}, ${searches} ${used ? (searches === 1 ? 'step' : 'steps') : searches === 1 ? 'lookup' : 'lookups'}` : `Thought for ${secs(took)}`}</span>}
         {steps.length > 0 && <ChevronRight className="turn" />}
       </button>
       <AnimatePresence initial={false}>{open && steps.length > 0 && <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1, transition: { duration: 0.42, ease } }} exit={{ height: 0, opacity: 0, transition: { duration: 0.26, ease } }} style={{ overflow: 'hidden' }}>
@@ -141,7 +142,7 @@ export const UserMessage = memo(function UserMessage({ m, versions, busy }: { m:
 
 function Trouble({ m, retry }: { m: ChatMessage; retry: () => void }) {
   const { errorKind: k, error, model = '' } = m.metadata, gpt = model.startsWith('codex');
-  return <div className="trouble"><AlertTriangle /><div><b>{k === 'auth' ? `${gpt ? 'ChatGPT' : 'Claude'} needs you to sign in again` : k === 'limit' ? 'This plan has reached its limit for now' : 'The answer did not arrive'}</b><p dir="auto">{k === 'auth' ? 'Your message is saved. Sign in, then try again.' : k === 'limit' ? `${error}. Switch to another model to go on.` : error}</p><div>{k === 'auth' && <Btn kind="main" onClick={() => go('/settings/models')}>Sign in</Btn>}<Btn onClick={retry}><RotateCcw />Try again</Btn></div></div></div>;
+  return <div className="trouble"><AlertTriangle /><div><b>{k === 'auth' ? `${gpt ? 'ChatGPT' : 'Claude'} needs you to sign in again` : k === 'limit' ? 'This plan has reached its limit for now' : k === 'full' ? 'This chat is too long for the model' : 'The answer did not arrive'}</b><p dir="auto">{k === 'auth' ? 'Your message is saved. Sign in, then try again.' : k === 'limit' ? `${error}. Switch to another model to go on.` : k === 'full' ? 'Summarise the older part and try again, or pick a model that holds more. If your last message is very long, shorten it.' : error}</p><div>{k === 'auth' && <Btn kind="main" onClick={() => go('/settings/models')}>Sign in</Btn>}{k === 'full' && <Btn kind="main" onClick={() => void compactChat(m.threadId).then((c) => c && retry())}><FoldVertical />Summarise and try again</Btn>}<Btn onClick={retry}><RotateCcw />Try again</Btn></div></div></div>;
 }
 
 const DID = { saved: ['Remembered', 'به خاطر سپرده شد'], changed: ['Updated in memory', 'در حافظه به‌روز شد'], forgot: ['Forgotten', 'فراموش شد'] } as const;
@@ -152,7 +153,7 @@ function Remembered({ m, fa }: { m: ChatMessage; fa: boolean }) {
   return <motion.ul className="kept" dir={fa ? 'rtl' : 'ltr'} initial={Date.now() - (m.metadata.finishedAt ?? 0) < 5000 ? { opacity: 0, y: 8 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease }}>{shown.map((n, i) => <li key={i} className={n.undone ? 'is-back' : ''}><BookmarkCheck /><span>{n.undone ? (fa ? 'برگردانده شد' : 'Taken back') : DID[n.did][fa ? 1 : 0]}</span><button type="button" className="kept-text" dir="auto" title={fa ? 'دیدن حافظه' : 'See your memory'} onClick={() => go('/settings/assistant')}>{n.text}</button>{!n.undone && <button type="button" onClick={() => void attempt(() => api<MemoryItem[]>(`/messages/${m.id}/memory/${i}/undo`, 'POST'))}><Undo2 />{fa ? 'برگرداندن' : 'Undo'}</button>}</li>)}{list.length > shown.length && <li><button type="button" onClick={() => setAll(true)}>{fa ? `${list.length - 3} مورد دیگر` : `${list.length - 3} more`}</button></li>}</motion.ul>;
 }
 
-export const Answer = memo(function Answer({ m, versions, live, last, column, picked, onPick }: { m: ChatMessage; versions: ChatMessage[]; live: boolean; last: boolean; column?: boolean; picked?: boolean; onPick?: () => void }) {
+export const Answer = memo(function Answer({ m, versions, live, last, column, picked, onPick, noted }: { m: ChatMessage; versions: ChatMessage[]; live: boolean; last: boolean; column?: boolean; picked?: boolean; onPick?: () => void; noted?: boolean }) {
   const models = useApp((s) => s.models), hidden = useApp((s) => s.settings.hiddenModels), showMeta = useApp((s) => s.settings.showMeta), temp = useApp((s) => !!s.threads.find((t) => t.id === m.threadId)?.temporary);
   const text = m.metadata.live ? unfeel(textOf(m)) : textOf(m), parts = useMemo(() => segments(text, live), [text, live]), writing = !!text.trim(), meta = m.metadata;
   const retry = (model = meta.model!) => void send({ threadId: m.threadId, parentId: m.parentId, models: [model], ...(meta.make && { make: meta.make }) });
@@ -191,6 +192,7 @@ export const Answer = memo(function Answer({ m, versions, live, last, column, pi
         {showMeta && <small className="meta" dir="ltr">{meta.live && <><AudioLines className="meta-live" /></>}{!column && <><Logo id={meta.model ?? ''} size={12} />{meta.modelName}</>}{meta.effort && <span>{EFFORTS[meta.effort]} thinking</span>}{meta.finishedAt && meta.startedAt && <span>{secs(meta.finishedAt - meta.startedAt)}</span>}{!!meta.output && <span>{meta.output.toLocaleString('en')} tokens</span>}</small>}
       </div>}
       {last && !live && !column && !!meta.followups?.length && <div className="followups">{meta.followups.map((f, i) => <motion.button type="button" key={f} dir="auto" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.42, ease, delay: i * 0.07 }} onClick={() => ask(f)}><CornerDownRight />{f}</motion.button>)}</div>}
+      {noted && meta.compact && <Notes m={m} busy={live} />}
     </article>
   );
 });

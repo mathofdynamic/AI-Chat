@@ -8,7 +8,8 @@ function css(name: string) { return getComputedStyle(document.documentElement).g
 function useCanvas(draw: (g: CanvasRenderingContext2D, w: number, h: number, t: number) => void, deps: unknown[], pause = false) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const c = ref.current!, g = c.getContext('2d')!;
+    const c = ref.current, g = c?.getContext('2d');
+    if (!c || !g) return; // no background was chosen
     let raf = 0, w = 0, h = 0, seen = true;
     const size = () => { const r = c.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); w = r.width; h = r.height; c.width = w * d; c.height = h * d; g.setTransform(d, 0, 0, d, 0, 0); if (still() || pause) { g.clearRect(0, 0, w, h); draw(g, w, h, 1.2); } };
     const loop = (t: number) => { raf = 0; if (!seen || document.hidden) return; g.clearRect(0, 0, w, h); draw(g, w, h, t / 1000); raf = requestAnimationFrame(loop); };

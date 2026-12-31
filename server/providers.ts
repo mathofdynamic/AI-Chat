@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { query, type Query } from '@anthropic-ai/claude-agent-sdk';
 import { createClaudeCode } from 'ai-sdk-provider-claude-code';
 import { createCodexAppServer } from 'ai-sdk-provider-codex-cli';
 import type { LanguageModel } from 'ai';
@@ -58,6 +59,7 @@ function listCodexModels(): ModelInfo[] {
       hint: String(m.description ?? '').replace(/\.$/, ''),
       efforts: (m.supported_reasoning_levels ?? []).map((r: any) => r.effort).filter((e: string) => (CLAUDE_EFFORTS as string[]).includes(e)),
       defaultEffort: m.default_reasoning_level, search: true, images: true,
+      ...(m.context_window > 0 && { window: Math.round((m.context_window * (m.effective_context_window_percent ?? 95)) / 100) }),
     }));
   } catch { /* Codex has never been opened on this computer */ }
   codexModels = { at: Date.now(), list };
@@ -116,6 +118,52 @@ export function helperModel(id: string): LanguageModel {
     return resolveModel(small?.id ?? id, { effort: 'low' });
   }
   return resolveModel(id);
+}
+
+/**
+ * One small Claude that stays open while the user types. Starting it takes longer than the answer itself.
+ * Its memory is wiped after every question, so drafts never mix, and it closes itself when nobody types.
+ */
+export class OpenClaude {
+  private now: { q: Query; put: (text: string) => void; turns: number } | undefined;
+  private line: Promise<unknown> = Promise.resolve();
+  private idle: ReturnType<typeof setTimeout> | undefined;
+  constructor(private instructions: () => string) {}
+  private start() {
+    this.close();
+    const waiting: string[] = [];
+    let wake = () => {}, over = false;
+    async function* input() { while (!over) { while (waiting.length) yield { type: 'user' as const, message: { role: 'user' as const, content: waiting.shift()! }, parent_tool_use_id: null }; await new Promise<void>((r) => { wake = r; }); } }
+    const q = query({ prompt: input(), options: { model: 'claude-haiku-5-5', systemPrompt: this.instructions(), ...(CLAUDE && { pathToClaudeCodeExecutable: CLAUDE }), env: { ...process.env, ...claudeSignIn() }, cwd: WORKDIR, settingSources: [], strictMcpConfig: true, persistSession: false, tools: [], effort: 'low', thinking: { type: 'disabled' } } });
+    this.now = { q, turns: 0, put: (t) => { waiting.push(t); wake(); } };
+    const close = q.close.bind(q);
+    q.close = () => { over = true; wake(); close(); };
+    return this.now;
+  }
+  ready() { if (this.now) return; this.start(); this.idle = setTimeout(() => this.close(), 120_000); this.idle.unref(); }
+  /** `late` says whether the answer is still wanted. Only the newest question in the line is asked. */
+  ask(text: string, late: () => boolean): Promise<string | undefined> {
+    const run = async () => {
+      if (late()) return undefined;
+      const c = this.now && this.now.turns < 60 ? this.now : this.start();
+      clearTimeout(this.idle);
+      const timer = setTimeout(() => this.close(), 20_000);
+      const say = async (words: string) => {
+        c.put(words);
+        for (;;) {
+          const { value: m, done } = await c.q.next();
+          if (done) { if (this.now === c) this.now = undefined; throw new Error('The helper stopped.'); }
+          if (m.type === 'result') { if (m.subtype !== 'success' || m.is_error) { this.close(); throw new Error('result' in m ? m.result : m.subtype); } return m.result; }
+        }
+      };
+      c.turns++;
+      try { const said = await say(text); await say('/clear').catch(() => this.close()); return said; } finally { clearTimeout(timer); this.idle = setTimeout(() => this.close(), 120_000); this.idle.unref(); }
+    };
+    const mine = this.line.then(run, run);
+    this.line = mine.catch(() => {});
+    return mine;
+  }
+  close() { clearTimeout(this.idle); const c = this.now; this.now = undefined; try { c?.q.close(); } catch { /* it has ended already */ } }
 }
 
 /* ---------- connections ---------- */

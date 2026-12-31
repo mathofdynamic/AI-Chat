@@ -1,6 +1,7 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
 import { asPart, fromPart, getUpload, onUpload, retryUpload, startUpload } from '../lib/uploads';
 import { toast } from '../lib/store';
+import { warm } from './Smart';
 
 /**
  * The writing surface. Files are part of the sentence: they go in where the cursor is, move with the
@@ -19,6 +20,9 @@ export interface EditorHandle {
   insert(t: string): void;
   /** Words that are being spoken: they stand in the text at once and may still change until the end. */
   spoken(t: string | null, final?: boolean): void;
+  /** Adds the rest of a suggested message behind what is written. */
+  complete(t: string): void;
+  box(): HTMLElement | null;
 }
 const held = new Map<string, any>(); // older text files, stored inside the message itself
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -70,9 +74,11 @@ export const fromParts = (parts: any[]): Piece[] => parts.flatMap((p): Piece[] =
 export const Editor = forwardRef<EditorHandle, {
   placeholder: string; dir: 'auto' | 'ltr' | 'rtl'; label: string; rtl?: boolean; locked?: boolean; initial?: Piece[];
   onChange: (p: Piece[]) => void; onKeyDown?: (e: React.KeyboardEvent) => void; onAt?: (q: string | null) => void;
-}>(function Editor({ onAt, placeholder, dir, rtl, label, locked, initial, onChange, onKeyDown }, ref) {
+  /** A suggested message: what is typed of it already, and the rest. */
+  ghost?: { /** Not given when there are files or several lines in it. */ typed?: string; rest: string; dir: 'auto' | 'ltr' | 'rtl' } | null; onTake?: () => void; children?: ReactNode;
+}>(function Editor({ ghost, onTake, children, onAt, placeholder, dir, rtl, label, locked, initial, onChange, onKeyDown }, ref) {
   const box = useRef<HTMLDivElement>(null), caret = useRef<Range | null>(null), [empty, setEmpty] = useState(true);
-  const at = useRef(onAt), voice = useRef<HTMLElement | null>(null);
+  const at = useRef(onAt), voice = useRef<HTMLElement | null>(null), hint = useId();
   at.current = onAt;
   const changed = () => { const p = read(box.current!); setEmpty(!p.some((x) => x.type !== 'text' || x.text.replace(/\n$/, ''))); onChange(p); };
 
@@ -145,12 +151,14 @@ export const Editor = forwardRef<EditorHandle, {
       r.collapse(true); place(r); b.scrollTop = b.scrollHeight;
       changed();
     },
+    box: () => box.current,
+    complete: (t) => { place(null); document.execCommand('insertText', false, t); changed(); warm(box.current!, t.length); },
     insert: (t) => { const r = place(caret.current), before = r.startContainer.nodeType === 3 ? r.startContainer.nodeValue!.slice(0, r.startOffset) : ''; document.execCommand('insertText', false, before && !/\s$/.test(before) && t !== '@' ? ` ${t}` : t); changed(); } }));
   useEffect(() => { if (initial?.length) write(initial); }, []);
 
   return (
-    <div className={`editor${empty ? ' is-empty' : ''}${locked ? ' locked' : ''}`}>
-      <div ref={box} contentEditable={!locked} suppressContentEditableWarning role="textbox" aria-multiline aria-label={label} dir={empty && dir === 'auto' ? (rtl ? 'rtl' : 'ltr') : dir} spellCheck
+    <div className={`editor${empty ? ' is-empty' : ''}${locked ? ' locked' : ''}${ghost ? ' has-ghost' : ''}`}>
+      <div ref={box} contentEditable={!locked} suppressContentEditableWarning role="textbox" aria-multiline aria-label={label} dir={empty && dir === 'auto' ? (ghost && ghost.dir !== 'auto' ? ghost.dir : rtl ? 'rtl' : 'ltr') : dir} spellCheck aria-describedby={ghost ? hint : undefined}
         onInput={changed}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
@@ -170,7 +178,9 @@ export const Editor = forwardRef<EditorHandle, {
           if (!el) return;
           if (t.closest('.att-x')) { const r = document.createRange(); r.selectNode(el); place(r); document.execCommand('delete'); changed(); } else if (el.dataset.state === 'failed') retryUpload(el.dataset.up!);
         }} />
-      <span key={placeholder} className="placeholder" dir={rtl ? 'rtl' : 'ltr'} aria-hidden>{placeholder}</span>
+      {ghost ? <><span className="guess" dir={ghost.dir} aria-hidden>{ghost.typed === undefined ? <span className="ghost-typed" dangerouslySetInnerHTML={{ __html: (box.current?.innerHTML ?? '').replace(/<br>$/, '') }} /> : <span className="ghost-typed">{ghost.typed}</span>}{ghost.rest}<button type="button" tabIndex={-1} onPointerDown={(e) => e.preventDefault()} onClick={onTake}><span className="ghost-key">Tab</span><span className="ghost-tap">{ghost.dir === 'rtl' ? 'استفاده' : 'Use'}</span></button></span><span id={hint} className="ghost-say">Suggested message: {ghost.typed}{ghost.rest}. Press Tab to use it, or Escape to hide it.</span></>
+        : <span key={placeholder} className="placeholder" dir={rtl ? 'rtl' : 'ltr'} aria-hidden>{placeholder}</span>}
+      {children}
     </div>
   );
 });

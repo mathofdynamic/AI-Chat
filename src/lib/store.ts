@@ -6,6 +6,7 @@ import type {
 import { DEFAULT_SETTINGS } from '../../shared/types';
 import type { FileKind } from '../../shared/files';
 import type { Schedule } from '../../shared/schedule';
+import type { Shortened } from '../../shared/room';
 
 export interface Artifact { kind: 'react' | 'html' | 'svg'; title: string; code: string; messageId: string; index: number; open: boolean; props?: string; tab?: 'code' }
 export interface Toast { id: number; text: string; tone?: 'bad'; undo?: () => void }
@@ -18,6 +19,8 @@ export interface State {
   live: Record<string, string>; // message id → thread id
   /** Chats that are working while no window here shows them. */
   away: Record<string, string>;
+  /** Chats whose older part is being summarised. */
+  compacting: Record<string, true>;
   /** The open voice conversation. */
   talk: { threadId?: string; projectId?: string | null; /** Only the preparation for the microphone button. */ setup?: 'dictate' } | null;
   voice: { packs: VoicePack[]; secure: string | null } | null;
@@ -28,7 +31,7 @@ export interface State {
 }
 let state: State = {
   ready: false, offline: false, settings: DEFAULT_SETTINGS, models: [], projects: [], threads: [], memories: [], prompts: [], styles: [], components: [], schedules: [], servers: [], notices: [],
-  messages: {}, live: {}, away: {}, talk: null, voice: null, path: location.pathname, sidebar: localStorage.aichatSidebar !== '0', drawer: false, palette: false, canvas: null, work: null, toasts: [],
+  messages: {}, live: {}, away: {}, compacting: {}, talk: null, voice: null, path: location.pathname, sidebar: localStorage.aichatSidebar !== '0', drawer: false, palette: false, canvas: null, work: null, toasts: [],
   picks: [], effort: 'medium', search: false, style: 'normal', ui: 'auto',
 };
 const subs = new Set<() => void>();
@@ -67,6 +70,22 @@ export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try { return await fn(); } catch (e) { toast((e as Error).message, { tone: 'bad' }); return undefined; }
 }
 
+/* ---------- a new version of the app ---------- */
+/** What is written but not sent, for each chat. */
+export const drafts = new Map<string, any[]>();
+const mine = document.querySelector<HTMLScriptElement>('script[src*="/assets/index-"]')?.src.match(/assets\/index-[\w-]+\.js/)?.[0];
+let outdated = '';
+/** Loads the new version as soon as nothing can be lost by it: no draft, no open file, no conversation in Live. */
+function renew() {
+  if (!outdated || sessionStorage.aichatRenewed === outdated) return;
+  const el = document.activeElement, written = [...drafts.values()].some((d) => d.some((p) => p.type !== 'text' || p.text.trim()));
+  if (written || state.talk || state.work || state.canvas || /^\/f\//.test(state.path) || document.querySelector('.editing, .modal') || (el && /^(INPUT|TEXTAREA)$/.test(el.tagName))) return;
+  sessionStorage.aichatRenewed = outdated; // once for each version, so a page never keeps reloading
+  location.reload();
+}
+document.addEventListener('visibilitychange', renew);
+setInterval(renew, 20_000);
+
 /* ---------- navigation ---------- */
 export function go(path: string, replace = false) {
   if (path !== state.path) history[replace ? 'replaceState' : 'pushState'](null, '', path);
@@ -89,6 +108,7 @@ export async function boot() {
       settings: s, models: b.models, projects: b.projects, threads: b.threads, memories: b.memories, prompts: b.prompts, styles: b.styles, components: b.components, schedules: b.schedules, servers: b.servers, notices: b.notices,
       ...(!state.ready && { picks: [s.defaultModel], effort: s.effort, search: s.search, style: s.style, ui: s.ui }), ready: true, offline: false,
     });
+    outdated = b.build && mine && b.build !== mine ? b.build : ''; renew();
     void api('/voice').then((voice) => set({ voice })).catch(() => {});
     // Only the open chat is followed word by word: a browser keeps just a few connections to one address.
     const here = state.path.match(/^\/c\/(.+)/)?.[1];
@@ -106,6 +126,7 @@ export async function boot() {
     if (e.type === 'memories') set({ memories: e.memories });
     if (e.type === 'thread') putThread(e.thread);
     if (e.type === 'thread-removed') set((s) => ({ threads: s.threads.filter((t) => t.id !== e.id) }));
+    if (e.type === 'compacting') set((s) => { const compacting = { ...s.compacting }; if (e.on) compacting[e.threadId] = true; else delete compacting[e.threadId]; return { compacting }; });
     if (e.type === 'changed') { const old = state.settings; set(e.state); if (e.state.settings) adopt(old, e.state.settings); }
     if (e.type === 'schedules') set({ schedules: e.schedules });
     if (e.type === 'tools') set({ servers: e.servers });
@@ -188,6 +209,17 @@ export async function deleteThread(id: string) {
 export async function fork(id: string, leaf: string) {
   const t = await attempt(() => api<Thread>(`/threads/${id}/fork`, 'POST', { leaf }));
   if (t) { putThread(t); go(`/c/${t.id}`); toast('Copied into a new conversation'); }
+}
+
+/** Replaces the older part of a chat by a summary. */
+export async function compactChat(id: string, keep = '') {
+  const c = await attempt(() => api<Shortened>(`/threads/${id}/compact`, 'POST', { model: state.picks[0], keep }));
+  if (c) toast(`Summarised ${c.count} messages. Every message is still here for you.`);
+  return c;
+}
+export async function undoCompact(m: ChatMessage) {
+  const now = await attempt(() => api<ChatMessage>(`/messages/${m.id}/compact`, 'DELETE'));
+  if (now) { putMessage(now); toast('The full messages are used again'); }
 }
 
 /** The visible conversation: from the chosen end back to the start. */
